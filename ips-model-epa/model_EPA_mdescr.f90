@@ -28,7 +28,7 @@ PROGRAM model_EPA_mdescr
   !State data
   INTEGER :: nrho
   INTEGER :: isThermal
-  REAL(KIND=rspec) :: fracmin, power_ic, power_lh, power_ec, power_nbi
+  REAL(KIND=rspec) :: fracmin, power_ic = 0.0_rspec, power_lh = 0.0_rspec, power_ec = 0.0_rspec, power_nbi = 0.0_rspec
   CHARACTER*32 kdens_rfmin
 
   !Evolving model data
@@ -440,7 +440,7 @@ CONTAINS
          allocate(tbte(nprodt),stat=ierr)
          allocate(tbti(nprodt),stat=ierr)
          allocate(tbni(nprodt),stat=ierr)
-         allocate(tmpar(nprodt),stat=ierr)
+         allocate(tmpar(nprodt-1),stat=ierr)   ! values in the zones, like ps%ns and ps%Ts
          allocate( x_orig (nprodt-1))
          allocate( psi_poloidal_eq(nproeq))
          write(*,*) 'after allocations'
