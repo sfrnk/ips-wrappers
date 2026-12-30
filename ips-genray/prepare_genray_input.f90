@@ -357,6 +357,8 @@ c---------------------------------------------------------------
 !  Unified plasma parameter arrays (on ps%nspec_alla list)
 !    abridged thermal species + all fast species combined.
 
+c     Was not declared: read_all_namelists wrote the file name into a real
+      character(len=80) :: genray_in_dat
       REAL(KIND=rspec), dimension(:), allocatable :: rho_bdy_rezon
       REAL(KIND=rspec), dimension(:), allocatable :: dense,tempe,zeff
       REAL(KIND=rspec), dimension(:,:), allocatable :: densi,tempi

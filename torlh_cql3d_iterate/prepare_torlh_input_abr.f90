@@ -558,10 +558,9 @@
          Q_int = 0.0_rspec
          do irho = 1,nprodt-1
             dVol = ps%vol(irho+1) - ps%vol(irho)
-            Q_ps = Q_ps + 0.5_rspec * (ps%ns(irho,0) + &
-                   ps%ns(irho+1,0)) * dVol
+            Q_ps = Q_ps + ps%ns(irho,0) * dVol   ! ns is the value in the zone, nprodt-1 values
          end do
-         do irho = 1,nproeq-1
+         do irho = 1,nprodt-1
             dVol_int = vol_int(irho+1) - vol_int(irho)
             Q_int = Q_int +  0.5_rspec * (tmp_prof(irho) + &
                    tmp_prof(irho+1)) * dVol_int
