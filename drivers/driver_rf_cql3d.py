@@ -134,7 +134,7 @@ class rf_cql3d_driver(Component):
     def call(self, port, method, *args, **kwargs):
         print('%s %s' % (port, method))
         try:
-            return self.services.call(self.ports[port], method, *args, **kwargs)
+            return self.services.call(self.ports[port], method, *args, **kwargs)[0]     # a tuple of one value
         except Exception:
             self.services.exception('%s %s failed', port, method)
             raise
