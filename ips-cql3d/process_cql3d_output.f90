@@ -582,9 +582,18 @@ c      allocate (powers(lrz, 13, ntotal, nt))  !Fix, 120813 of proc_rfmin_fp
 !N.B.    elecfld(2:lrz+1).
   
          do l=1,lrz
-         tmp_prof(l) = (curr(l,nt) - elecfld(l+1,nt)/
+!        sptzrp is 0 if the electric field is off (nonel, noffel): there
+!        is no Ohmic current then
+         tmp_prof(l) = curr(l,nt) * darea(l)
+         if (rovsc(l,nt)*sptzrp(l,nt) .gt. 0.0)
+     &       tmp_prof(l) = (curr(l,nt) - elecfld(l+1,nt)/
      &       (rovsc(l,nt)*sptzrp(l,nt)*9.0E+11)) * darea(l)
          enddo
+!        The smoothing in ps_user_rezone1 never ends with inf or NaN
+         if (.not. all(abs(tmp_prof(1:lrz)) .lt. 1.0d99)) then
+            write(*,*) 'STOP: LH current is not finite: ',tmp_prof(1:lrz)
+            call exit(1)
+         endif
 
          call ps_user_rezone1(rho_cql, ps%rho_lhrf, tmp_prof, 
      &        ps%curlh, ierr, nonorm = .TRUE., zonesmoo = .TRUE.)
@@ -601,8 +610,7 @@ c      allocate (powers(lrz, 13, ntotal, nt))  !Fix, 120813 of proc_rfmin_fp
          currlh = 0.0
       do l=1,lrz
          powerlh = powerlh + powrft(l,nt)*dvol(l)
-         currlh = (curr(l,nt) - elecfld(l+1,nt)/
-     &       (rovsc(l,nt)*sptzrp(l,nt)*9.0E+11)) * darea(l) + currlh
+         currlh = tmp_prof(l) + currlh
       enddo
 ! ptb checking interpolated quantities
          powerlh_int = 0.0
