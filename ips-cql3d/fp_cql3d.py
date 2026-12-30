@@ -26,6 +26,7 @@ Parameters in the section of the component:
   NPPN, CORES_PER_NODE, LAUNCH_ARGS   see utilities/launch_options.py
   CQL3D_TIME_LIMIT                    s, default: no limit
 """
+import glob
 import os
 import shutil
 
@@ -140,7 +141,8 @@ class cql3d(Component):
         # CQL3D
         output = cql3d_output_file('cqlinput')
         archive = ['%s_rdc.%d.nc' % (os.path.splitext(output)[0], k + 1) for k in range(len(coefficients))]
-        remove_old([output] + archive)
+        rays_out = os.path.splitext(output)[0] + '_krf*.nc'       # RF_CODE = GENRAY: the rays with the power in CQL3D
+        remove_old([output] + archive + glob.glob(rays_out))
         run_task(self, self.NPROC, self.CQL3D_BIN, 'log.cql3d', timeout=get_param(self, 'CQL3D_TIME_LIMIT', -1, float))
         require_new([output] + archive, 'CQL3D')
         with Dataset(output) as nc:
@@ -161,7 +163,7 @@ class cql3d(Component):
         services.update_state([state])
 
         # Results
-        run_files.save_outputs(self, timeStamp, [output] + archive,
+        run_files.save_outputs(self, timeStamp, [output] + archive + sorted(glob.glob(rays_out)),
                                skip=['cqlinput_new', 'cql3d_initial.nc', 'du0u0_input*', 'grfont.dat', 'genray.nc'])
         if output != 'cql3d.nc':        # the same name in all runs
             run_files.link(output, os.path.join(run_files.results_dir(self, timeStamp), 'cql3d.nc'))
