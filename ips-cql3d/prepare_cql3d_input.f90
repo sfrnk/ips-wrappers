@@ -113,6 +113,7 @@
       if (restart .eq. 'enabled') nlrestrt = 'ncdfdist'
       eqdskin = 'eqdsk'
       radcoord = 'sqtorflx'
+      if (colmodl .ne. 3) write(*,*) 'WARNING: colmodl = ', colmodl, ' of the template is replaced by 3'
       colmodl = 3
 
       if (nsteps .gt. 0) nstop = nsteps

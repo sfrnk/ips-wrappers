@@ -16,7 +16,7 @@
 
       include 'netcdf.inc'
 
-      integer :: ierr, ios, ncid, lrz, nt, ngen, r0dim, i, l, kmin
+      integer :: ierr, ios, ncid, lrz, nt, ngen, i, l, kmin
       type(species), allocatable :: evolved(:)
       real(rspec), allocatable, dimension(:) :: rya, darea, dvol, rho_cql, amount
       real(rspec), allocatable, dimension(:,:) :: elecfld, sptzrp, rovsc
@@ -57,11 +57,11 @@
 
       allocate(rya(lrz), darea(lrz), dvol(lrz), amount(lrz))
       allocate(powers(lrz,13,ngen,nt), curr(lrz,ngen,nt))
-      call check(nf_get_var_double(ncid, var_id('rya'), rya), 'rya')
-      call check(nf_get_var_double(ncid, var_id('darea'), darea), 'darea')
-      call check(nf_get_var_double(ncid, var_id('dvol'), dvol), 'dvol')
-      call check(nf_get_var_double(ncid, var_id('powers'), powers), 'powers')
-      call check(nf_get_var_double(ncid, var_id('curr'), curr), 'curr')
+      call get('rya', rya, size(rya))
+      call get('darea', darea, size(darea))
+      call get('dvol', dvol, size(dvol))
+      call get('powers', powers, size(powers))
+      call get('curr', curr, size(curr))
 
       do i = 1,ngen
          write(*,*) 'RF power (W), current (A) of ', evolved(i)%name,
@@ -91,11 +91,10 @@
          !   sptzrp   Spitzer resistivity in cgs, 1 s = 9e11 ohm cm.
          !            0 if the electric field is off
          !   rovsc    Connor resistivity/Spitzer resistivity
-         r0dim = dim_size('r0dim')
-         allocate(elecfld(r0dim,nt), sptzrp(lrz,nt), rovsc(lrz,nt))
-         call check(nf_get_var_double(ncid, var_id('elecfld'), elecfld), 'elecfld')
-         call check(nf_get_var_double(ncid, var_id('sptzrp'), sptzrp), 'sptzrp')
-         call check(nf_get_var_double(ncid, var_id('rovsc'), rovsc), 'rovsc')
+         allocate(elecfld(lrz+1,nt), sptzrp(lrz,nt), rovsc(lrz,nt))
+         call get('elecfld', elecfld, size(elecfld))
+         call get('sptzrp', sptzrp, size(sptzrp))
+         call get('rovsc', rovsc, size(rovsc))
          amount = curr(:,1,nt)*darea
          do l = 1,lrz
             if (rovsc(l,nt)*sptzrp(l,nt) .gt. 0.0_rspec) amount(l) = amount(l)
@@ -155,6 +154,23 @@
       character(*), intent(in) :: name
       call check(nf_inq_varid(ncid, name, var_id), name)
       end function var_id
+
+      ! a whole variable. netcdf does not know the size of the array
+      subroutine get(name, values, n)
+      character(*), intent(in) :: name
+      integer, intent(in) :: n
+      real(rspec), intent(out) :: values(n)
+      integer :: ndims, dims(nf_max_var_dims), length, i, total
+      call check(nf_inq_varndims(ncid, var_id(name), ndims), name)
+      call check(nf_inq_vardimid(ncid, var_id(name), dims), name)
+      total = 1
+      do i = 1,ndims
+         call check(nf_inq_dimlen(ncid, dims(i), length), name)
+         total = total*length
+      enddo
+      if (total .ne. n) call stop_run('unexpected size of '//name//' in the file of CQL3D')
+      call check(nf_get_var_double(ncid, var_id(name), values), name)
+      end subroutine get
 
       subroutine check(istatus, what)
       integer, intent(in) :: istatus
