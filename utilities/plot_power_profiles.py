@@ -27,7 +27,7 @@ from netCDF4 import Dataset
 
 M_P = 1.6726e-24                                             # g
 COLORS = {'TORIC': '#257de0', 'CQL3D': '#f47230'}            # a pair that color-blind readers can tell apart
-INK, INK2, GRID = '#191919', '#666666', '#e4e4e4'
+INK, INK2, GRID, AXIS = '#191919', '#666666', '#e7e7e7', '#c2c2c2'
 ELECTRON = (0, -1)                                           # key of a species: (mass number, charge)
 NAMES = {ELECTRON: 'Electrons', (1, 1): 'H', (2, 1): 'D', (3, 1): 'T', (3, 2): 'He3', (4, 2): 'He4'}
 
@@ -42,6 +42,11 @@ def times(run):
     """Times of the results in ms"""
     names = [os.path.basename(d) for d in glob.glob(os.path.join(run, 'simulation_results', '*'))]
     return sorted(float(n) for n in names if re.fullmatch(r'\d+\.\d{3}', n))
+
+
+def span(step):
+    """Start and end of a step for the labels, to 1 ns, without zeros at the end"""
+    return '%s – %s ms' % tuple(('%.6f' % t).rstrip('0').rstrip('.') for t in step)
 
 
 def read_toric(fn):
@@ -110,7 +115,7 @@ def main():
         if not toric:
             sys.exit('No toric_sol.cdf for the CQL3D step from %.3f ms' % t)
         c, length = read_cql3d(find(opt.run, t, 'fp__cql3d_*', 'cql3d.nc'))
-        rows.append(('%.3f - %.3f' % (t, t + 1.e3*length), t_toric, read_toric(toric), c))
+        rows.append(((t, t + 1.e3*length), t_toric, read_toric(toric), c))
 
     species = list(dict.fromkeys(k for r in rows for k in r[3]))
     if opt.all:
@@ -118,6 +123,7 @@ def main():
     name = lambda k: NAMES.get(k, 'A=%d, Z=%d' % k)
     print('%-20s %-10s %10s %10s %8s' % ('CQL3D step (ms)', 'species', 'TORIC MW', 'CQL3D MW', 'ratio'))
     for step, _, t, c in rows:
+        step = '%.3f - %.3f' % step
         for k in species:
             a, b = t[k][2] if k in t else None, c[k][2] if k in c else None
             print('%-20s %-10s %10s %10s %8s' % (step, name(k), '-' if a is None else '%.3f' % a, '-' if b is None else '%.3f' % b,
@@ -127,46 +133,67 @@ def main():
     if not opt.show:
         matplotlib.use('Agg')
     import matplotlib.pyplot as plt
+    from matplotlib.ticker import LogLocator, MaxNLocator, NullLocator
     plt.rcParams.update({'font.size': 10, 'text.color': INK, 'axes.labelcolor': INK2, 'xtick.color': INK2, 'ytick.color': INK2,
-                         'axes.edgecolor': GRID, 'axes.spines.top': False, 'axes.spines.right': False,
+                         'axes.edgecolor': AXIS, 'axes.spines.top': False, 'axes.spines.right': False, 'axes.spines.left': False,
                          'lines.solid_joinstyle': 'round', 'lines.solid_capstyle': 'round', 'svg.fonttype': 'none'})
+    # TORIC is an area and CQL3D has a dot for each flux surface with power: both
+    # can be seen where they agree
+    style = {'TORIC': dict(lw=1.8, zorder=3),
+             'CQL3D': dict(lw=1.6, zorder=4, marker='o', ms=3.6, mec='white', mew=.35)}
     cells = [(r, k) for r in rows for k in species]
     nc = len(species) if len(rows) > 1 else min(len(species), 4)     # many species of one time: several rows
     nr = -(-len(cells)//nc)
-    height = 3.3*nr + .9
-    fig, axes = plt.subplots(nr, nc, figsize=(max(4.6*nc, 6.), height), squeeze=False)
+    height = 3.1*nr + 1.
+    fig, axes = plt.subplots(nr, nc, figsize=(max(4.6*nc, 6.4), height), squeeze=False)
     for ax in axes.flat[len(cells):]:
         ax.set_visible(False)
     for n, (ax, ((step, _, t, c), k)) in enumerate(zip(axes.flat, cells)):
-        power = []
+        values = [d[k][1] for r in rows for d in r[2:4] if k in d]   # the same range at all times
+        top = max(np.nanmax(v) for v in values)
         for code, data in (('TORIC', t), ('CQL3D', c)):
             if k in data:
                 x, p, mw = data[k]
-                ax.plot(x, np.where(p > 0., p, np.nan) if opt.log else p, color=COLORS[code], lw=2, zorder=3)
-                power.append('%s %.3g MW' % (code, mw))
-        ax.set_title('%s\n' % name(k), loc='left', fontsize=11, fontweight='bold', color=INK)
-        ax.text(0., 1.02, '%s ms:  %s' % (step, ',  '.join(power)), transform=ax.transAxes, color=INK2, fontsize=9, va='bottom')
-        ax.grid(color=GRID, lw=.8); ax.set_axisbelow(True); ax.tick_params(length=0)
+                ax.plot(x, np.where(p > 0., p, np.nan) if opt.log else p, color=COLORS[code],
+                        label='%s  %s MW' % (code, ('%#.3g' % mw).rstrip('.')),
+                        markevery=np.flatnonzero(p > (0. if opt.log else .01*top)), **style[code])
+                if code == 'TORIC' and not opt.log:
+                    ax.fill_between(x, p, color=COLORS[code], alpha=.13, lw=0, zorder=2)
+        # Two lines above the axes: species, time and ratio of the powers, then the legend with the powers
+        above = dict(xycoords='axes fraction', textcoords='offset points', va='baseline')
+        title = ax.annotate(name(k), (0., 1.), (0., 27.), fontsize=12, fontweight='bold', **above)
+        if len(rows) > 1:
+            ax.annotate(span(step), (1., 1.), (8., 27.), color=INK2, **dict(above, xycoords=(title, 'axes fraction')))
+        if k in t and k in c and t[k][2]:
+            ax.annotate('CQL3D / TORIC = %.2f' % (c[k][2]/t[k][2]), (1., 1.), (0., 27.), color=INK2, ha='right', **above)
+        ax.legend(loc='lower left', bbox_to_anchor=(0., 1.015), ncol=2, frameon=False, borderaxespad=0., borderpad=0.,
+                  handlelength=1.8, handletextpad=.6, columnspacing=1.8, labelcolor=INK)
+
+        ax.grid(axis='y', color=GRID, lw=.8); ax.set_axisbelow(True)
+        ax.tick_params(axis='y', length=0); ax.tick_params(axis='x', length=3.5, color=AXIS)
         ax.set_xlim(0., 1.)
-        values = [d[k][1] for r in rows for d in r[2:4] if k in d]   # the same range at all times
-        top = max(np.nanmax(v) for v in values)
         if opt.log and top > 0.:
             ax.set_yscale('log'); ax.set_ylim(top*1e-4, top*2.)
+            ax.yaxis.set_major_locator(LogLocator(numticks=6)); ax.yaxis.set_minor_locator(NullLocator())
         elif top > 0.:
             ax.set_ylim(min(0., min(np.nanmin(v) for v in values)), top*1.06)
-        if n + nc >= len(cells):
-            ax.set_xlabel('ρ (square root of the normalized toroidal flux)')
+            ax.yaxis.set_major_locator(MaxNLocator(7, steps=[1, 2, 5, 10]))
+        last = n + nc >= len(cells)
+        ax.tick_params(labelbottom=last)
+        if last:
+            ax.set_xlabel('ρ = √(normalized toroidal flux)')
         if n % nc == 0:
             ax.set_ylabel('Absorbed RF power (W/cm³)')
-    source = 'TORIC after the CQL3D step, with its distribution functions' if opt.after else \
-        'TORIC at the start of the CQL3D step, which made its coefficients'
-    fig.legend([plt.Line2D([], [], color=COLORS[c], lw=2) for c in COLORS], list(COLORS), loc='upper right', ncol=2, frameon=False,
-               bbox_to_anchor=(.995, 1.), labelcolor=INK)
-    fig.text(.012, 1 - .1/height, os.path.basename(os.path.abspath(opt.run)), fontsize=12, fontweight='bold', va='top')
-    fig.text(.012, 1 - .36/height, source, fontsize=9, color=INK2, va='top')
-    fig.tight_layout(rect=(0, 0, 1, 1 - .55/height))
+    if len(rows) > 1:
+        source = 'CQL3D steps and the TORIC runs ' + ('with their distribution functions' if opt.after else 'that gave their coefficients')
+    else:
+        source = 'CQL3D step %s and the TORIC run ' % span(rows[0][0]) + \
+            ('with its distribution functions' if opt.after else 'that gave its coefficients')
+    fig.text(.12/fig.get_figwidth(), 1 - .14/height, os.path.basename(os.path.abspath(opt.run)), fontsize=14, fontweight='bold', va='top')
+    fig.text(.12/fig.get_figwidth(), 1 - .42/height, source, color=INK2, va='top')
+    fig.tight_layout(rect=(0, 0, 1, 1 - .68/height), h_pad=1.8, w_pad=2.5)
     out = opt.output or os.path.join(opt.run, 'power_profiles.png')
-    fig.savefig(out, dpi=150, facecolor='white')
+    fig.savefig(out, dpi=200, facecolor='white')
     print('Written:', out)
     if opt.show:
         plt.show()
