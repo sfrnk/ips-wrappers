@@ -238,19 +238,18 @@ PROGRAM model_EPA_mdescr
 
    ps%Ti = ps%Ts(:, 1)
    
-   !update source powers if needed
+   !update source powers if needed. The sizes of the RF grids are set in INIT only:
+   !after that the RF components can have put data on other grids into the state
    IF (ALLOCATED(ps%power_ec)) THEN   		       
       ps%power_ec = power_ec
    END IF
 	
    IF (ALLOCATED(ps%power_ic)) THEN   		       
       ps%power_ic = power_ic
-      ps%nrho_icrf = nrho
    END IF
 
    IF (ALLOCATED(ps%power_lh)) THEN   		       
       ps%power_lh = power_lh
-      ps%nrho_lhrf = nrho
    END IF
 
    CALL PS_STORE_PLASMA_STATE(ierr, cur_state_file)
