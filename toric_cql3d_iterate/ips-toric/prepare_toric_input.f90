@@ -295,6 +295,10 @@
       ! -----------------------------------------------------------------------------
       call getlun(inp_unit,ierr)  ;  call getlun(out_unit,ierr)
 
+      !Velocity step of the diffusion coefficients, if machine.inp has none. TORIC sets negative
+      !coefficients to 0, which adds power: about 7% with 0.0025, 2% with 0.01 (ITER, He3)
+      d_u = 0.01_rspec
+
       write(*,*) 'Prepare toric input reading machine.inp'
       open(unit=inp_unit, file='machine.inp', status='old', &
               form='formatted')
@@ -357,7 +361,7 @@
          !force toricainp values
          nmod = 127; ntt=256; nelm=500; pcblock=4
          !force qldinp values
-         d_u = 0.005
+         d_u = 0.01
          !force equidt values
          dist_plafars=0.0; dist_plaant=1.0; dist_plawall(:)=2.5
       endif
