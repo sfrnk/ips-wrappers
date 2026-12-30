@@ -38,8 +38,7 @@
      & i 
      
       real(rspec), allocatable, dimension(:)::
-     & rho_cql,pelh_tmp, curlh_tmp,
-     & picrf_tmp,pmine_tmp,pmini_tmp 
+     & rho_cql
 
      
       ! program namelist variables
@@ -165,109 +164,52 @@
       istatus = nf_inq_varid(ncid, 'curr', vid)
       istatus = nf_get_var_double(ncid, vid, curr)
       
+      ! dvol and darea belong to the zones around the surfaces rya, with
+      ! boundaries half way between them. So power density*dvol is the
+      ! power in a zone (W), and current density*darea the current (A)
+      allocate(rho_cql(lrz+1))
+      rho_cql(1) = 0.0_rspec
+      do i=1,lrz-1
+         rho_cql(i+1) = 0.5_rspec*(rya(i)+rya(i+1))
+      enddo
+      rho_cql(lrz+1) = 1.0_rspec
+
       if (cql3d_mode .eq. 'LH') then
-         allocate(pelh_tmp(lrz-1))
-         allocate(curlh_tmp(lrz-1))
-         allocate(rho_cql(lrz-1))
-         pelh_tmp = 0.0_rspec
-         curlh_tmp = 0.0_rspec
-         rho_cql = 0.0_rspec
 
-         do i=1,lrz-1
-            rho_cql(i) = 0.5*(rya(i)+rya(i+1))
-            pelh_tmp(i) = 0.5*dvol(i)*(powers(i,5,1,nt)+powers(i+1,5,1,nt))
-            curlh_tmp(i) = 0.5*darea(i)*(curr(i,1,nt)+curr(i+1,1,nt))
-         enddo
-         
-         call ps_user_rezone1(rho_cql, ps%rho_lhrf, pelh_tmp,
-     &    ps%pelh, ierr, nonorm = .TRUE., zonesmoo = .TRUE.)
-
-         call ps_user_rezone1(rho_cql, ps%rho_lhrf, curlh_tmp,
-     &    ps%curlh, ierr, nonorm = .TRUE., zonesmoo = .TRUE.)
-         
-         deallocate(pelh_tmp)
-         deallocate(curlh_tmp)
-         deallocate(rho_cql)
+         call to_state('pelh', dvol*powers(:,5,1,nt), ps%rho_lhrf,
+     &        ps%pelh, .false.)
+         call to_state('curlh', darea*curr(:,1,nt), ps%rho_lhrf,
+     &        ps%curlh, .true.)
 
       elseif (cql3d_mode .eq. 'IC') then
-         
-         allocate(picrf_tmp(lrz+1))
-         allocate(pmine_tmp(lrz+1))
-         allocate(pmini_tmp(lrz+1))
-         allocate(rho_cql(lrz+1))
-         picrf_tmp = 0.0_rspec
-         pmine_tmp = 0.0_rspec
-         pmini_tmp = 0.0_rspec
-         rho_cql = 0.0_rspec
 
-         rho_cql(1)=0.0
-         do i=1,lrz-1
-            rho_cql(i+1) = 0.5*(rya(i)+rya(i+1))
-         enddo
-         rho_cql(lrz+1) = 1.0
-         
-         !total icrf power and power to minority
-         if ((cql3d_specs.eq.'MIN').or.(cql3d_specs.eq.'MIN+')) then
-            do i=1,lrz-1
-               picrf_tmp(i+1) = 0.5*dvol(i)*(powers(i,5,1,nt)+powers(i+1,5,1,nt)) !icrf power abs
-               pmine_tmp(i+1) = -0.5*dvol(i)*(powers(i,1,1,nt)+powers(i+1,1,1,nt)) !power min->e-
-               pmini_tmp(i+1) = - 0.5*dvol(i)*(powers(i,2,1,nt)+powers(i+1,2,1,nt)) !power min->i+
-            end do
-         endif
+         ! The minority is general species 1. Its power goes to
+         ! electrons (powers 1), to Maxwellian ions (2) and to other
+         ! general species (4), which with MIN+ is a thermal ion.
+         ! Negative where the minority is colder than the others.
+         ! picrf_abs is the power to all species and comes from toric.
+         call to_state('pmine', -dvol*powers(:,1,1,nt), ps%rho_icrf,
+     &        ps%pmine, .false.)
+         call to_state('pmini',
+     &        -dvol*(powers(:,2,1,nt)+powers(:,4,1,nt)), ps%rho_icrf,
+     &        ps%pmini, .false.)
 
-         if (cql3d_specs.eq.'MIN+')then
-            do i=1,lrz-1
-               picrf_tmp(i+1) = picrf_tmp(i+1) + 0.5*dvol(i)*(powers(i,5,2,nt)+powers(i+1,5,2,nt))
-               pmini_tmp(i+1) = pmini_tmp(i+1) -0.5*dvol(i)*(powers(i,3,1,nt)+powers(i+1,4,1,nt)) !power min->i+gen
-            enddo
-         endif
-            
-         do i=1,lrz+1
-            if (pmine_tmp(i)<0) pmine_tmp(i)=0.0_rspec
-            if (pmini_tmp(i)<0) pmini_tmp(i)=0.0_rspec
+         do i=1,ngen
+            WRITE(*,*) 'RF power (W) to general species ',i,': ',
+     &           sum(dvol*powers(:,5,i,nt))
          enddo
 
-         !may need to remap to zone center here?
-         
-         call ps_user_rezone1(rho_cql, ps%rho_icrf, pmine_tmp, 
-     &        ps%pmine, ierr, nonorm = .TRUE., zonesmoo = .TRUE.)
-         
-         call ps_user_rezone1(rho_cql, ps%rho_icrf, pmini_tmp, 
-     &        ps%pmini, ierr, nonorm = .TRUE., zonesmoo = .TRUE.)
-
-         
-         ps%picrf_abs(1) = sum(picrf_tmp)
-         
-         !WRITE(*,*) wperp(:,1,nt)
-         !WRITE(*,*) wpar(:,1,nt)
-
-         !WRITE(*,*) shape(ps%rho_icrf)
-         !WRITE(*,*) shape(rya)
-         !WRITE(*,*) shape(wpar(:,1,nt))
-         !WRITE(*,*) shape(ps%epll_mini(:,1))
-         
-         
-         !effective temperatures (breaking the heap sometimes for some reason)
-!         call ps_user_1dintrp_vec(ps%rho_icrf, rya, wperp(:,1,nt), 
-!     &        ps%eperp_mini(:,1), ierr)
-!         call ps_user_1dintrp_vec(ps%rho_icrf, rya, wpar(:,1,nt), 
-!     &        ps%epll_mini(:,1), ierr)
-         
-         
-         !debug check
-         WRITE(*,*) 'pwrrf_ic: ', SUM(ps%picrf_abs)
-         WRITE(*,*) 'pmini:    ', SUM(ps%pmini)
-         WRITE(*,*) 'pmine:    ', SUM(ps%pmine)
-
-         deallocate(picrf_tmp)
-         deallocate(pmine_tmp)
-         deallocate(pmini_tmp)
-     
       endif
 
       call ncclos(ncid,istatus)
 
-      CALL ps_store_plasma_state(ierr)
+      CALL ps_store_plasma_state(ierr, trim(cur_state_file))
+      if (ierr .ne. 0) then
+         write(*,*) 'process_cql3d_output: cannot write ',
+     &        trim(cur_state_file)
+         call exit(1)
+      endif
+      write(*,*) 'process_cql3d_output: stored the plasma state'
 
       deallocate (rya)
       deallocate (darea)
@@ -276,6 +218,31 @@
       deallocate (wperp)
       deallocate (wpar)
       deallocate (curr)
-      
+      deallocate (rho_cql)
+
+      contains
+
+      ! amounts in the zones of cql3d to amounts in the zones of rho_ps
+      subroutine to_state(name, amount, rho_ps, amount_ps, is_current)
+      character(*), intent(in) :: name
+      real(rspec), intent(in) :: amount(:), rho_ps(:)
+      real(rspec), intent(out) :: amount_ps(:)
+      logical, intent(in) :: is_current
+
+      ! the smoothing in ps_user_rezone1 never ends with inf or NaN
+      if (.not. all(abs(amount) .lt. 1.0e99_rspec)) then
+         write(*,*) 'process_cql3d_output: not finite: ', name
+         call exit(1)
+      endif
+      call ps_user_rezone1(rho_cql, rho_ps, amount, amount_ps, ierr,
+     &     curdens = is_current, nonorm = .TRUE., zonesmoo = .TRUE.)
+      if (ierr .ne. 0) then
+         write(*,*) 'process_cql3d_output: cannot rezone ', name
+         call exit(1)
+      endif
+      write(*,*) name, ' (W or A) in cql3d, in the plasma state: ',
+     &     sum(amount), sum(amount_ps)
+      end subroutine to_state
+
       end program process_cql3d_output
 
