@@ -87,6 +87,7 @@ class Case:
         kspeci = list(zip(kspeci[::2], kspeci[1::2]))
         general = [k[0] for k in kspeci if k[1] == 'general']
         maxwell = [k[0] for k in kspeci if k[1] == 'maxwell']
+        both = ELECTRON in names and len(names) > 1         # electrons and ions
         files = ['du0u0_input_%d' % (i + 1) for i in range(len(names))]
         problems = [problem for ok, problem in (
             (got == names, 'species %s instead of %s' % (got, names)),
@@ -96,7 +97,8 @@ class Case:
             (general == names and setup['ngen'] == len(names), 'general species %s' % general),
             (setup['nmax'] == len(maxwell) and not set(general) & set(maxwell), 'Maxwellian species %s' % maxwell),
             (setup['colmodl'] == 3, 'colmodl'),
-            ((setup['tandem'].strip() == 'enabled') == (ELECTRON in names and len(names) > 1), 'tandem'),
+            ((setup['tandem'].strip() == 'enabled') == both, 'tandem'),
+            (names == [ELECTRON] or both == (self.toric['nonmaxinp']['velocity_normalization'] > 0.), 'velocities in TORIC'),
             (rf['nrdc'] == len(names) and text(rf['rdcfile'])[:len(names)] == files, 'coefficient files in CQL3D'),
             ((text(rf['rdcmod']), text(rf['urfmod']), text(rf['rdc_netcdf'])) == ('format1', 'disabled', 'all'), 'RF source'),
             (setup['nstop'] == 2 and abs(setup['dtr'] - 1.e-3) < 1.e-12, 'time step'),

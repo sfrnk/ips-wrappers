@@ -93,6 +93,7 @@ program prepare_toric_input
   character(255) :: cql3d_file
   real(rspec) :: bmax_by_bmin = 2.0_rspec
   integer :: ntheta = 64
+  real(rspec) :: velocity_normalization = 0.0_rspec     ! cm/s, 0: the whole mesh of CQL3D
 
   ! /equidata/. The analytic equilibrium and profiles are not used
   !--------------------------------------------------------------------
@@ -130,7 +131,7 @@ program prepare_toric_input
        ispec_dql, ih_dql, pwtot, pw_nphi, subsmth, cutoff_filter, ibessel, &
        ascii_out, ncdf_out, ascii_name, qld_form
 
-  namelist /nonmaxinp/ cql3d_file, bmax_by_bmin, ntheta
+  namelist /nonmaxinp/ cql3d_file, bmax_by_bmin, ntheta, velocity_normalization
 
   namelist /equidata/ &
        igsmhd, intchb, idprof, maxmod, &
@@ -261,6 +262,12 @@ program prepare_toric_input
         write(*,*) 'WARNING: electrons are Maxwellian in TORIC with IC waves, also if CQL3D evolves them'
      endif
   enddo
+  if (any(inumin > 0) .and. any(evolved%source == src_electron)) then
+     ! The mesh of CQL3D goes to the velocity of the electrons then, and the ions are in its first percents.
+     ! TORIC needs only this part, see tandem in prepare_cql3d_input.f90
+     if (arg_enorm <= 0.0_rspec) call stop_run('electrons and ions together need ENORM in the config file')
+     velocity_normalization = 1.0e2_rspec*sqrt(2.0e3_rspec*arg_enorm*ps_xe/ps%m_alla(evolved(1)%alla))
+  endif
   cql3d_file = cur_cql_file
   call write_species(evolved, 'evolved_species.dat')
 
