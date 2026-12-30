@@ -150,7 +150,8 @@ PROGRAM do_torlh_init
 
 ! Check to see if the RF arrays are already allocated
 !
-  if (allocated(ps%epll_mini) .eqv. .FALSE.) then
+! (with rho_lhrf: epll_mini does not exist without minority ions, and a second allocation stops)
+  if (.not. allocated(ps%rho_lhrf)) then
      print *,'allcoating plasma state rf arrays'
      ps%nrho_lhrf = nelm
      CALL ps_alloc_plasma_state(ierr) 
