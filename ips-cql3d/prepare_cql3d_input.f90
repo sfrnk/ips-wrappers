@@ -13,6 +13,10 @@
 ! Collisions: always colmodl=3. General species collide with the Maxwellian ones, and CQL3D adds a
 ! Maxwellian copy of each general species itself. So the Maxwellian species written here are only
 ! those which are not evolved.
+!   Do not use colmodl=0 for RF: these simulations have no radial turbulent transport, so nothing
+! removes the heat and the bulk of each flux surface heats up without end. With colmodl=3 the bulk
+! relaxes to the background Maxwellian, whose temperature is the one that transport sets.
+!   To be reconsidered if radial diffusion is ever included properly.
 !
 ! 2007-2019: BobH, PTB, DBB. SF cleaned up 2023, 2026 (one version for all waves and RF codes)
 
@@ -113,7 +117,7 @@
       if (restart .eq. 'enabled') nlrestrt = 'ncdfdist'
       eqdskin = 'eqdsk'
       radcoord = 'sqtorflx'
-      if (colmodl .ne. 3) write(*,*) 'WARNING: colmodl = ', colmodl, ' of the template is replaced by 3'
+      if (colmodl .ne. 3) write(*,*) 'WARNING: colmodl = ', colmodl, ' of the template is replaced by 3, see the start of this file'
       colmodl = 3
 
       if (nsteps .gt. 0) nstop = nsteps
