@@ -21,7 +21,6 @@ Parameters in the section of the component:
   TORIC_TIME_LIMIT                    s, default: no limit
   NUM_TORIC_TRIES                     default 1
   FORCE_DEFAULTS                      1: safe settings instead of those in machine.inp, 2: also the resolution
-  DO_PY_PLOTS                         1: plots with toric_tools.py
   INPUT_SUFFIX                        use machine.inp_<suffix>
 """
 import os
@@ -109,8 +108,6 @@ class toric(Component):
             write_namelist('toric_process.nml', 'toric_process_nml',
                            {'cur_state_file': state, 'toric_output_file': 'toric_sol.cdf'})
             run_program(self, 'process_toric_output', 'log_process_toric_output')
-        if get_param(self, 'DO_PY_PLOTS', False, bool):
-            self.plots(state, wave)
         power = self.absorbed_power(state, evolved) if wave == 'IC' else [None]*len(evolved)
 
         # Only the last coefficients are kept, in the state folder. CQL3D stores its own copy as netCDF
@@ -120,17 +117,6 @@ class toric(Component):
             run_files.move(name, run_files.state_file(self, name))
         run_files.save_outputs(self, timeStamp, ['toric_sol.cdf', 'TORIC.cdf'], skip=[COEFFICIENTS])
         return power
-
-    def plots(self, state, wave):
-        import toric_tools
-        run = toric_tools.toric_analysis('TORIC.cdf')
-        if wave == 'IC':
-            run.mode = 'ICRF'
-            with Dataset(state) as ps:       # index of the minority in the ion species of TORIC, from 0
-                minority = int(ps['rfmin_to_alla'][0]) - 1 if 'rfmin_to_alla' in ps.variables else -1
-            run.threeplots(min_indx=minority)
-        else:
-            run.threeplots()
 
     def absorbed_power(self, state, evolved):
         with Dataset(state) as ps:

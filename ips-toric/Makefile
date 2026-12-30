@@ -7,7 +7,7 @@ F90_MOD_INCLUDE =  $(F90_MOD_INCLUDE_PREFIX). $(F90_MOD_INCLUDE_PREFIX)$(NETCDFH
 
 EXECUTABLES = prepare_toric_input process_toric_output
 
-SCRIPTS = rf_toric.py toric_tools.py
+SCRIPTS = rf_toric.py
 
 TARGETS = $(EXECUTABLES)
 
