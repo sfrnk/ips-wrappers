@@ -1,103 +1,29 @@
 #! /usr/bin/env python
 
 """
-TORLH component.  Adapted from rf_lh_torlh.py. (7-24-2015)
+Lower hybrid waves with TORIC Turbo (WAVE = 'LH'), which has replaced TORLH. Adapted from
+rf_lh_torlh.py (7-24-2015).
 
+One run gives the solution (toric_sol.cdf, TORIC.cdf) and the quasilinear diffusion coefficients of
+the electrons for CQL3D (du0u0_input). It reads the electron distribution function of CQL3D itself.
+The runs of TORLH with toricmode = 'qldce', and the code ImChizz, are not needed.
+
+Keyword arguments of STEP, which become command line arguments of prepare_torlh_input_abr:
+  inumin_Mode = 'Maxwell' (default) or 'nonMaxwell', which needs the file CURRENT_CQL
+  isol_Mode   = '1' (default) or '0'
+  toric_Mode  = 'toric', the only value
+
+ENORM is a global config parameter, because CQL3D needs the same value.
+
+Optional parameters in the config section: NPPN, CORES_PER_NODE, LAUNCH_ARGS (see
+utilities/launch_options.py), TORLH_TIME_LIMIT (s), NUM_TORLH_TRIES, INPUT_SUFFIX.
+
+There is no process_output code yet, so the power profiles of TORIC do not go to the plasma state.
+Those of CQL3D do.
+
+N.B. This component uses services.update_state() which overwrites all state files. To use this in a
+concurrent simulation should use merge_current_state instead.
 """
-from __future__ import print_function
-# Working notes:  DBB 10-5-2017 
-# Because of random crashes on EDISON, we had previously introduced config parameter 
-# TORLH_TIME_LIMIT so that if TORLH does crash it won't just sit there and burn up the 
-# whole allocation.  Now making that an optional config parameter.
-# Also now adding capability to do multiple tries of TORLH if it crashes or times out.
-# To use this set optional config parameter NUM_TORLH_TRIES > 1.
-
-# Working notes:  DBB 9-22-2017
-# Added config parameter NPROC_QLDCE so that torlh can run in qldce mode with different
-# number of processors than in toric mode.  Added config parameter TORLH_TIME_LIMIT to set
-# a time limit for an individual run of TORLH using Wael's new optional arguments to 
-# services.wait_task()
-#
-# Working notes: DBB 7-28-2017
-# TORLH runs in either of two modes.  
-# toric_Mode = 'toric' -> normal torlh run that solves wave equation
-# toric_Mode = 'tqldce' -> does not solve wave equation, generates QL operator file toric_qlde.cdf
-# This is controlled by optional keyword argument to STEP function 'toric_mode'
-#
-# There are 2 additional keyword args to STEP that set the parameters 'inumin' and 'isol'.
-# These 3 parameters are communicated as command line args to the prepare_torlh_input_abr.f90
-# code, which in turn writes them into the 'torica.inp' file, which is the actual input file
-# to TORLH.
-#  
-# The optional command line arguments to prepare_torlh_input_abr.f90 are:
-# arg_toric_Mode = 'toric' or 'qldce'
-# arg_inumin_Mode = Maxwell (sets inumin = (0,0,0,0)) or nonMaxwell (sets inumin = (3,0,0,0))
-# arg_isol_Mode = 0 or 1 (Normally = 1)
-#
-# The defaults are arg_toric_Mode = 'toric', arg_inumin_Mode = 'Maxwell', arg_isol_Mode = 1
-# So if no keyword args are provided to the call to STEP the component functions as a normal
-# TORLH RF component.
-#
-# Working notes: DBB 5-11-2017
-# Modified to pick up enorm as global config parameter and pass to prepare_torlh_input
-# through a command line argument
-#
-# Nota Bene: This component uses services.update_plasma_state() which overwrites all state
-# files. To use this in a concurrent simulation should use merge_plasma_state instead.
-
-# Working notes: DBB 8-29-2016
-# Adapting to replicate more of the functionality of the TORLH/CQL3D iteration script
-# Adding code to do IDL plots and to run cql3d_mapin
-# Adding optional config parameters DO_IDL_PLOTS and RUN_CQL3D_MAPIN to config file
-
-# Working notes: DBB 8-28-2016
-# Have not yet developed a process_torlh_output code.  For the torlh/CQL3D coupling
-# no lower hybrid data needs to go back into plasma state.  So for now have just commented
-# out the calls to process_torlh_output and the merge_current_plasma_state.
-
-# Working notes: DBB 5-14-2016
-# Changed all IC references to LH.  Assuming torlh works just the same as TORIC.  
-# Can modify later.
-
-# Old notes from RF_LH_toric_abr_mcmd.py (Maybe delete them when torlh is working)
-# Working notes:  DBB 2/9/2011
-# Eliminated 'torlha.inp' as an input file.  The torlh code requires a 'torlha.inp'. However
-# in the IPS this file is written either by the 'do_torlh_init_abr.f90' during 'init' or by
-# the 'prepare_torlh_input_abr.f90' code during 'step'  Therefore I'm eliminating 'torlha.inp'as
-# an input file in the config files and eliminating reference to it in this component.
-#
-# Also put in the capability to define 'INPUT_SUFFIX' in the config file. If present, this
-# component copies the input file machine.inp_<INPUT_SUFFIX> to generic file
-# 'name machine.inp'. Most of the components now use this for flexibility in maintaining
-# input files.
-#
-# Working notes:  DBB 5/24/2010
-# Added checkpoint function.  Saves RESTART_FILES as listed in config file using framework
-# services.save_restart_files()
-#
-# Working notes:  DBB 4/28/2010
-# Added restart function
-#
-# Going back and adding exception handling
-#
-#      Note: the framework doesn't require you to define global parameters <CURRENT_STATE>,
-#      <CURRENT_EQDSK>, etc in the config file, it's just a convenience.  But this
-#      component uses these parmeters and will break if you don't define them there.
-#
-#      Note: This component gets the AORSA executable file name and path from AORSA config
-#      parameter <AORSA_BIN>, so this must be defined in the AORSA section of the config file.
-#
-#      About zero LH power:  We don't want to run and LH code when the RF power is zero.
-#      In the past we set the LH source profiles to zero in this script and did
-#      ps_store_plasma_state.  However with MCMD the STEP function needs to produce a partial
-#      only plasma state containing the LH data (i.e. ps_write_update_file not
-#      ps_store_plasma_state).  This really has to done with plasma state fortran code not not
-#      with the python netcdf interface.So I wrote a simple code called zero_RF_LH_power to set
-#      all LH source profiles in plasma state to zero and then write a partial plasma state.
-#      For now this code lives in: /ips/trunk//components/rf/model_RF_LH and it gets built and
-#      installed by the Makefile there.
-
-from builtins import range
 import sys
 import os
 import subprocess
@@ -105,8 +31,9 @@ import getopt
 import shutil
 import string
 from netCDF4 import *
-#from Scientific.IO.NetCDF import *
-from  component import Component
+from ipsframework import Component
+from launch_options import run_task
+from new_files import remove_old, require_new
 
 class torlh (Component):
 
@@ -131,7 +58,6 @@ class torlh (Component):
         cur_state_file = self.try_get_config_param(services,'CURRENT_STATE')
         cur_eqdsk_file = self.try_get_config_param(services,'CURRENT_EQDSK')
         cur_cql_file = self.try_get_config_param(services,'CURRENT_CQL')
-        cur_dql_file = self.try_get_config_param(services,'CURRENT_DQL')
 
     # Get component-specific configuration parameters. Note: Not all of these are
     # used in 'init' but if any are missing we get an exception now instead of
@@ -139,8 +65,6 @@ class torlh (Component):
         BIN_PATH = self.try_get_component_param(services,'BIN_PATH')
         RESTART_FILES = self.try_get_component_param(services,'RESTART_FILES')
         NPROC = self.try_get_component_param(services,'NPROC')
-        NPROC_QLDCE = self.try_get_component_param(services,'NPROC_QLDCE', \
-                                optional = True)
 
         self.TORLH_TIME_LIMIT = self.try_get_component_param(services,'TORLH_TIME_LIMIT', \
                                 optional = True)
@@ -158,7 +82,7 @@ class torlh (Component):
         try:
             services.stage_state()
         except Exception:
-            logMsg = 'Error in call to stage_plasma_state()'
+            logMsg = 'Error in call to stage_state()'
             self.services.exception(logMsg)
             raise 
 
@@ -208,7 +132,7 @@ class torlh (Component):
         try:
             services.update_state()
         except Exception:
-            logMsg = 'Error in call to update_plasma_state()'
+            logMsg = 'Error in call to update_state()'
             self.services.exception(logMsg)
             raise 
 
@@ -287,7 +211,7 @@ class torlh (Component):
         try:
             services.stage_state()
         except:
-            logMsg = 'Error in call to stage_plasma_state()'
+            logMsg = 'Error in call to stage_state()'
             self.services.exception(logMsg)
             raise 
 
@@ -338,7 +262,6 @@ class torlh (Component):
         cur_state_file = self.try_get_config_param(services,'CURRENT_STATE')
         cur_eqdsk_file = self.try_get_config_param(services,'CURRENT_EQDSK')
         cur_cql_file = self.try_get_config_param(services,'CURRENT_CQL')
-        cur_dql_file = self.try_get_config_param(services,'CURRENT_DQL')
         # enorm which is used here and in cql3d
         arg_enorm = 'None'
         arg_enorm = self.try_get_config_param(services,'ENORM', optional = True)
@@ -363,7 +286,7 @@ class torlh (Component):
               event_comment =  'running ' + zero_RF_LH_power)
             retcode = subprocess.call([zero_RF_LH_power, cur_state_file])
             if (retcode != 0):
-                logMsg = 'Error executing ' + prepare_input
+                logMsg = 'Error executing ' + zero_RF_LH_power
                 self.services.error(logMsg)
                 raise Exception(logMsg)
 
@@ -380,7 +303,8 @@ class torlh (Component):
 
         elif( power_lh < -0.02):
             print('continuing power from previous time step')
-            ps.variables['power_lh'].assignValue(-power_lh)
+            ps = Dataset(cur_state_file, 'r+', format = 'NETCDF3_CLASSIC')
+            ps.variables['power_lh'][0] = -power_lh
             ps.close()
 # ------------------------------------------------------------------------------                
 
@@ -397,16 +321,14 @@ class torlh (Component):
             arg_toric_Mode = kwargs.get('toric_Mode', 'toric')
             arg_isol_Mode = kwargs.get('isol_Mode', '1')           
             arg_inumin_Mode = kwargs.get('inumin_Mode', 'Maxwell')
-            if arg_toric_Mode == 'qldce':
-                torlh_log = os.path.join(workdir, 'log.torlh_qldce')
-            
             cmd_prepare_input = [prepare_input, cur_state_file, arg_toric_Mode,\
-                      arg_inumin_Mode,arg_isol_Mode, arg_enorm]
+                      arg_inumin_Mode,arg_isol_Mode, str(arg_enorm)]
                       
             print('running = ', cmd_prepare_input)
             services.send_portal_event(event_type = 'COMPONENT_EVENT',\
               event_comment =  cmd_prepare_input)
-            retcode = subprocess.call(cmd_prepare_input)
+            with open('log_prepare_torlh_input', 'w') as log_file:
+                retcode = subprocess.call(cmd_prepare_input, stdout=log_file, stderr=subprocess.STDOUT)
             if (retcode != 0):
                 logMsg = 'Error executing ' + prepare_input
                 self.services.error(logMsg)
@@ -418,97 +340,34 @@ class torlh (Component):
             print('running', cmd_eqdsk)
             services.send_portal_event(event_type = 'COMPONENT_EVENT',\
               event_comment =  cmd_eqdsk)
-            retcode = subprocess.call(cmd_eqdsk)
+            with open('log_geqxpl', 'w') as log_file:
+                retcode = subprocess.call(cmd_eqdsk, stdout=log_file, stderr=subprocess.STDOUT)
             if (retcode != 0):
                 logMsg = 'Error in call to prepare_eqdsk'
                 self.services.error(logMsg)
                 raise Exception(logMsg)
 
-            # For toric mode and nonMaxwellian run ImChizz
-            if arg_toric_Mode == 'toric' and arg_inumin_Mode == 'nonMaxwell':
-                print('\nRunning ImChizz')
-                try:
-                    subprocess.call(['cp', cur_cql_file, 'cql3d.cdf' ])
-                except Exception:
-                    message = 'generic_ps_init: Error copying CURRENT_CQL_FILE to cql3d.cdf'
-                    print(message)
-                    services.exception(message)
-                    raise              
-                imchzz_bin = self.ImChizz_BIN
-                cmd_imchizz=self.ImChizz_BIN
-                imchzz_log = os.path.join(workdir, 'log.imchzz')
-                task_id = services.launch_task(60,cwd,imchzz_bin, logfile=imchzz_log)
-                retcode = services.wait_task(task_id, timeout = 1800.0, delay = 60.)
-                if (retcode != 0):
-                    services.error("ImChizz Failed")
-                    raise Exception("ImChizz Failed")
-                print('Finished ImChizz')
+            # TORIC reads the distribution function from cql3d.nc
+            if arg_inumin_Mode == 'nonMaxwell':
+                require_new([cur_cql_file], 'CQL3D')
+                if cur_cql_file != 'cql3d.nc':
+                    shutil.copyfile(cur_cql_file, 'cql3d.nc')
 
-            # Launch torlh executable
-            cwd = services.get_working_dir()
-            # Set number of processors depending on toric_mode
-            run_nproc = self.NPROC
-            if arg_toric_Mode == 'qldce':
-                run_nproc = self.NPROC_QLDCE
+            # Launch toric executable
+            outputs = ['toric_sol.cdf', 'TORIC.cdf', 'du0u0_input']
+            remove_old(outputs)
+            print('arg_inumin_Mode = ', arg_inumin_Mode, '   toric processors = ', self.NPROC)
+            run_task(self, self.NPROC, torlh_bin, torlh_log, timeout=float(self.TORLH_TIME_LIMIT),
+                     tries=int(self.NUM_TORLH_TRIES))
+            require_new(outputs, 'TORIC')
 
-            print('arg_toric_Mode = ', arg_toric_Mode, '   torlh processors = ', run_nproc)
-            time_limit = float(self.TORLH_TIME_LIMIT)
-            # Try to launch TORLH multiple times if TORLH_TRIES > 1 in config file
-            for i in range(int(self.NUM_TORLH_TRIES)):
-                print(' TORLH try number ', i + 1)
-                cwd = services.get_working_dir()
-                task_id = services.launch_task(run_nproc, cwd, torlh_bin, task_ppn=32,whole_nodes=True,logfile=torlh_log)
-                retcode = services.wait_task(task_id, timeout = time_limit, delay = 60.)
-                if (retcode == 0):
-                    break
-                else:
-                    services.error("TORLH failed after %d trials" % int(self.NUM_TORLH_TRIES))
-                    raise Exception("TORLH failed after %d trials" % int(self.NUM_TORLH_TRIES))
-            print 'arg_toric_Mode = ', arg_toric_Mode, '   torlh processors = ', run_nproc
-                
-            # Preserve torica.out from run to distinguish toric mode = 'toric' from 'qldce'
-            new_file_name = 'torica_' + arg_toric_Mode + '.out'
-            try:
-                shutil.copyfile('torica.out', new_file_name)
-            except IOError as xxx_todo_changeme2:
-                (errno, strerror) = xxx_todo_changeme2.args
-                logMsg =  'Error copying file %s to %s' % ('torica.out', new_file_name\
-                        , strerror)
-                print(logMsg)
-                services.exception(logMsg)
-                raise
-
-            #SF removed mapin direct mapping now used
-            # For qldce mode need to also run mapin
-#            if arg_toric_Mode == 'qldce':
-#                mapin_bin = self.try_get_component_param(services,'MAPIN_BIN')
-#                print('\nRunning ' + mapin_bin)
-#                services.send_portal_event(event_type = 'COMPONENT_EVENT', \
-#                     event_comment = 'running ' + mapin_bin)
-#                retcode = subprocess.call([mapin_bin])
-#                if (retcode != 0):
-#                    logMsg = 'Error executing ' + mapin_bin
-#                    self.services.error(logMsg)
-#                    raise Exception(logMsg)
-
-# For toric mode merge partial plasma state containing updated IC data
-        if arg_toric_Mode == 'toric':
-            try:
-                partial_file = cwd + '/RF_LH_' + cur_state_file
-                # No process_output code yet
-                #services.merge_current_plasma_state(partial_file, logfile='log.update_state')
-                #print 'merged torlh plasma state data ', partial_file
-                print('No process_output code yet, so no plasma state merge')
-            except:
-                logMsg = 'Error in call to merge_current_plasma_state(' + partial_file + ')'
-                self.services.exception(logMsg)
-                raise 
+        # No process_output code yet, so no merge of a partial plasma state
 
       # Update plasma state files in plasma_state work directory
         try:
             services.update_state()
         except Exception:
-            logMsg = 'Error in call to update_plasma_state()'
+            logMsg = 'Error in call to update_state()'
             self.services.exception(logMsg)
             raise 
 
@@ -519,11 +378,6 @@ class torlh (Component):
             logMsg = 'Error in call to stage_output_files()'
             self.services.exception(logMsg)
             raise 
-
-        if 'last_pwr' in kwargs:
-            ps = Dataset(cur_state_file, 'w', format = 'NETCDF3_CLASSIC')
-            ps.variables['power_lh'][0] = saved_pwr
-            ps.close()
 
         return 0
 

@@ -1,33 +1,18 @@
-!torlh preprocessor heavily based on prepare_toric_input_abr.f90
-!JPL June 2016 - adaped from prepare_toric for lower hybrid version
-!PTB July 2012 - using abridge species list
-!25 Jan 2008 - added optional command line arg for state file
-!JCW 2007, 2008
-
-! Working notes: DBB 5-11-2017
-! Modified to pick up LH power (pwtot) from plasma state ps%power_lh(1)
-! And get enorm from command line argument.
-
-! Working notes: DBB 4-13-2017
-! Previous versions had wrong logic for controlling the INUMIN variable.  In particular the
-! explanation in Working notes: DBB 9-8-2016 was wrong so I'm eliminating that and fixing.
-
-! Modified to be able select different values for toricmode, inumin and isol in the output
-! torica.inp file using optional command line arguments to this code.
-! By default (i.e. no optional command line arguments) toricmode = 'toric',
-! inumin = INUMIN_Maxwell => (0, 0, 0, 0), and isol = 1.
-! Optional command line arguments are arg_toric_Mode, arg_inumin_Mode, and arg_isol_Mode.
-! arg_toric_Mode = "toric' or 'qldce'
-! arg_inumin_Mode = "Maxwell" or "nonMaxwell"
-! arg_isol_Mode = "0" or "1" (N.B. these are character strings, not integers. Normally = "1")
+!Writes the input files of TORIC Turbo for lower hybrid waves, torica.inp and equidt.data,
+!from the plasma state and machine.inp.
 !
-! If optional command line arg_inumin_Mode == 'nonMaxwell'  inumin = INUMIN_nonMaxwell
-! where INUMIN_nonMaxwell is declared (3, 0, 0, 0) below.
+!Optional command line arguments:
+!  1 current state file              (cur_state.cdf)
+!  2 arg_toric_Mode    'toric', the only mode. TORLH needed a second run with 'qldce' for the
+!                      quasilinear coefficients, TORIC Turbo writes them with the solution.
+!  3 arg_inumin_Mode   'Maxwell' or 'nonMaxwell': electron distribution function of CQL3D from
+!                      the file cql3d.nc. TORLH needed the code ImChizz before that.
+!  4 arg_isol_Mode     '1' or '0' (character strings)
+!  5 arg_enorm         energy at the end of the velocity mesh in keV, as in cqlinput, or 'None'
+!  6 arg_npar          n_parallel instead of ANZEDG in machine.inp, or 'None'
 !
-! Note for future:  For generality it might be good to specify the INUMIN_nonMaxwell vector
-! in the machine.inp file so the non Maxwellian species can be controlled from the file
-! rather than hard coded.  This might be useful if similar coding were used with toric.
-
+!JCW 2007, 2008; PTB July 2012, abridged species list; JPL June 2016, lower hybrid version;
+!DBB 2017, power from ps%power_lh(1), enorm from the command line
 
       program prepare_input
       USE plasma_state_mod
@@ -42,6 +27,7 @@
 
       integer :: ierr, i, isp, iwarn, irho, toric_to_alla(30) ! PTB
       logical :: lex
+      integer :: io
       integer, parameter :: swim_string_length = 256  !for compatibility LAB
 
       character(len =swim_string_length) :: cur_state_file, cur_geq_file
@@ -72,225 +58,7 @@
       character(16):: arg_enorm = 'None'
       character(16):: arg_npar = 'None' !sfrnk
 
-!------Namelist inputs-------------
-! see the rf component write-up in the svn repository for more description of
-! the inputs
-
-!  Mode of TORIC utilization "equil" to preprocess equilibrium, "toric" to run solver
-!  What about qldce?
-      character(10):: toricmode='toric'
-
-! Dimensions of the problem
-      integer :: nvrb=3       ! Generally three vector components
-! Poloidal resolution
-      integer :: ntt = 512
-      integer :: nmod =255     ! nmod will be set as nmod=ntt/2-1,
-                              ! unless user enters a non-zero positive value
-                              ! less than ntt/2-1 to conserve memory at
-                              ! the cost of efficiency.
-! Radial resolution: Number of radial elements in the plasma
-      integer :: nelm = 540
-!N.B.  max memory usage for double precision is approx 16*3*(6*Nmod)^2*Nelm/Nprocs
-! on a machine with 2GB of ram, the practical in core limit in Nm=255, Nelm=240, but
-! this run will take several hours, so most likely, memory will not be a problem since
-! many processors will be used to make run times reasonable
-
-!Don't change these three unless you really know what you're doing
-! Number of points in vacuum
-      integer :: nptvac = 5
-! Number of poloidal modes in vacuum
-      integer :: mxmvac = 63
-! Number of gaussian quadrature points in radial finite elements
-      integer :: ngaus = 3
-
-! Namelist inputs for choice of the model, rarely need to be changed
-      integer ::   isol=1     ! to solve or not to solve
-      integer ::   mastch=2   ! solver choice (=2 uses the new 3D parallel solver)
-      integer ::   iwdisk = 1 ! output results for plotting in file
-      integer ::   iflr = 1   ! flr effects
-      integer ::   iqlmin =0  ! minority tail profile read or not
-      integer ::   iqtor = 1  ! toroidal broadening in Z functions
-      integer ::   ibweld=1   ! eld damping of ibw's on
-      integer ::   icosig=0   ! extra damping for IBW when (kperp rho_i)^2>2
-      integer ::   ibpol=1    ! poloidal field on
-      integer ::   imdedg=2   ! JPW pollution scheme for vacuum layer modelling
-      integer ::   iezvac=1   ! Ez suppressed in vacuum
-      integer ::   icoll=0    ! No collisions
-      integer ::   iclres=0   ! adds collisions around isolated ion-ion
-                              ! resonances. Use with care!
-      integer ::   iregax=1   ! turn on regularization at the magnetic axis
-                              ! (changes equil near axis a bit)
-      integer ::   bscale=12  ! blocksize scaling factor for parallel runs only
-      integer ::   pcblock=4  ! number of processors used for the sub-blocks
-      logical ::   use_incore=.false.
-                              ! default is to use out-of-core memory
-                              ! Core-memory is not enough for LH waves resolution
-
-!  qldce namelist variables
-!  ~~~~~~~~~~~~~~~~~
-      integer, parameter :: max_runs = 50    !max number of nphi
-      character(80), dimension(:) :: files_toric(max_runs)
-      character(80) :: sumtrunc, path
-      integer :: num_runs, npsi_qld,wndwtrunc, ibessel
-      real(rspec) :: d_u, enorm=1000._rspec, pwtot=1.0
-      real(rspec) :: deltapsi
-      real(rspec) :: rho_min, rho_max
-      real(rspec), dimension(:) :: pw_nphi(max_runs),psimap(51), &
-                                   phimap(51)
-      
-! Namelist inputs for control of the output, most are off to avoid too much data dumped
-      integer ::   iout=0, ipltht=0, idlout=1
-! NetCDF output for plots on by default.  torica.sol file has solutions but not necessarily
-! many of the parameters
-      integer ::   io_ncdf = 1
-
-! Wave and antenna parameters (default values for now, later
-!   use ps%ant_model file for machine state)
-!      integer     :: nphi=10  ! anzedg is used for TORLH
-      real     :: anzedg = -1.6 ! toroidal refractive index at the edge
-      real(rspec) :: freqcy=4.6e9_rspec
-      integer  :: ibcant = -1     !boundary condition for antenna. When ibcant<0, the grill antenna is used
-
-!units are in cm for lengths
-      real(rspec) :: antlen=6.0_rspec, antlc=1.0_rspec
-      real(rspec), dimension(:) :: theant(8)=                          &
-     &  (/0.0_rspec,0.0_rspec,0.0_rspec,0.0_rspec,0.0_rspec,0.0_rspec, &
-     &  0.0_rspec,0.0_rspec/)
-      integer  :: nant = 1   !sets number of antennas used in boundary condition model
-
-
-! Parameters for Ehst-Karney current drive estimate and collisions
-      real(rspec) ::  zeff=1._rspec, enhcol=1
-      real(rspec) ::  dnures=1.0_rspec !width of layer for iclres (cm)
-      real(rspec) ::  tnures=1.0_rspec !strength of layer for iclres (A.U.)
-
-! profiling
-      logical :: timing_on=.true.
-!
-! MHD equilibrium and profiles data
-!
-      integer :: idprof=1, igsmhd=1 !use equil_file
-      character(24) :: equil_file='equigs.data', profnt_file='equidt.data', &
-                       qlmin_file='', gfile
-! Path to the file containing the namelists
-      character(24) :: inputpath = './'
-! Path to the buffer file for the solver using virtual memory
-      character(50) :: scratchpath = '/scratch/scratchdirs/u1565/tmp'
-
-! Namelist for numerical magnetic equilibrium
-! PTB - changed the deafult fitting for the MHD equilibrium form Chebyschev
-! polynomials to splines as the they seem to work better, especially near
-! the separatrix.
-!     integer :: nmhd, intchb=7
-      integer :: nmhd, intchb=0
-! Namelist inputs for positioning the plasma with respect to the wall
-      real(rspec), dimension(:) :: dist_plawall(4)=        &
-     &                         (/10._rspec,10._rspec,10._rspec,10._rspec/)
-      real(rspec) ::  dist_plafars=0._rspec, dist_plaant=0.5_rspec
-      real(rspec) ::  so_thickness=0.5_rspec
-      real(rspec) :: gldn=0.5_rspec,glte=0.5_rspec
-
-! Namelist /TORICAINP/ inputs specifically for TORLH (added by DBB 8/22/16 re J. Lee)
-      integer :: IJRF = 2   !option for current drive estimation
-      integer :: IPWDIM = 2 ! output printing option of TORLH
-      integer :: ICLPLO = 1 ! output printing option of TORLH
-
-
-! Namelist inputs for profile specification
-!  Density and temperature profiles - namelist and file inputs
-!
-      integer, parameter :: nspmx = 8
-! NOTE: A maximum of 15 ion species allowed
-! The place,nspec+1, is reserved for the electrons in mod_direl.
-! mainsp is used to impose charge neutrality
-      integer ::   nspec,  mainsp, iudsym=0
-
-      integer, dimension(:) ::                                       &
-     &             atm(nspmx)=0._rspec,       azi(nspmx)=0._rspec
-
-      real(rspec), dimension(:) ::                                   &
-     &             aconc(nspmx)=0._rspec,     tempic(nspmx)=0._rspec,&
-     &             tisepr(nspmx)=0._rspec,    glti(nspmx)=0._rspec,  &
-     &             pptii(nspmx)=0._rspec,     pptie(nspmx)=0._rspec
-
-      integer, dimension(:) :: inumin(0:nspmx) = 0
-
-!   inumin vectors for arg_inumin_Mode == Maxwell or nonMaxwell modes
-      integer, dimension(:) :: INUMIN_Maxwell(0:nspmx) = 0
-      integer, dimension(:) :: INUMIN_nonMaxwell(0:nspmx) = (/2, (0,I=1,nspmx) /)
-
-! Namelist controls for the RF minority population
-
-      real(rspec) :: q_rfmin = 1.0_rspec, qatom_rfmin = 1.0_rspec, &
-     &               m_rfmin = 1.0_rspec, fracmin = 0.04_rspec
-      integer :: isThermal = 1
-      character(24) :: rfmin_name = 'H_min', kdens_rfmin = 'fraction'
-
-      integer :: i2mex_remap = 1, i2mex_mx = 2, i2mex_npsi = 0, &
-     &  i2mex_kb = 0, i2mex_direct = 1, inputFormat = 3, &
-     &  ic1, inc, imom1, i2mex_last_norm_surface_is, ntheta
-          ! if direct representation BR, BZ, BPhi
-          ! = BR, BZ, BPhi(R, Z) should be allowed
-          ! EFIT/geqdsk input file format
-
-
-!TORIC namelist blocks (some variables are not written for simplification)
-!Most of these variables are described in man_toric and
-!initalized in t0_mod_public.F
-
-!originally in t0_aamain.F
-
-      namelist /toric_mode/ toricmode
-
-!originally in t0_torica.F
-!specifies general wave parameters, some numerical parameters
-      namelist /toricainp/ &
-     &   nmod,   ntt,    nelm, nptvac, mxmvac, &
-     &   freqcy, anzedg, ibcant,  antlen, antlc,  nant, &
-     &   theant, iflr, icoll,  enhcol, &
-     &   iregax, &
-     &   isol,   mastch, iout,   idlout, &
-     &   iwdisk, zeff, &
-     &   timing_on, inumin, scratchpath, use_incore, pcblock, inputpath, &
-     &   IJRF, IPWDIM, ICLPLO
-
-! originally in t0_mod_qldce.F
-      namelist /qldceinp/ &
-     &     num_runs, path, files_toric,  &
-     &     d_u, rho_min, rho_max, npsi_qld, enorm, &
-     &     deltapsi, pw_nphi, pwtot, ibessel, psimap, phimap, &
-     &     sumtrunc, wndwtrunc
-!uasp yet to be validated, do not use this option in production JCW 22 JUNE 2011
-!enorm if non zero puts qldce on a momentum space mesh as used by CQL3D
-!otherwise qldce is on a v/vte mesh.
-
-!originally in t0_mod_toi2mex.F
-!specifies numerical equilibrium (EFIT usually) settings
-      namelist /gfreadinp/ &
-     &   gfile, inputFormat, nmhd, ntheta, &
-     &   i2mex_remap, i2mex_mx, i2mex_npsi, i2mex_kb, i2mex_direct, &
-     &   i2mex_last_norm_surface_is, ic1, inc, imom1
-
-!originally in t0_mod_equil.F
-!specifies plasma equilibrium settings and profiles
-      namelist/equidata/ igsmhd, intchb, idprof, &
-!      &   nspec, iudsym, mainsp, atm,  azi, so_thickness,  &
-!      &   dist_plafars,   dist_plaant,    dist_plawall,  &
-!      &   inputpath,      equil_file,     profnt_file
-     &   GLDN, GLTE, GLTI, &   
-     &   nspec, mainsp, atm,  azi, so_thickness,  &   
-     &   dist_plafars,   dist_plaant,    dist_plawall,  &
-     &   equil_file,     profnt_file
-
-! This namelist group was added to specify parameters controlling nonthermal
-! ion populations such as the ICRF minority in the machine.inp file.
-! This namelist group is NOT written to the torica.inp file. It only
-! serves to transfer information between the machine.inp file and the
-! Fortran wrappers do_toric_init and prepare_toric_input.
-
-      namelist /nonthermals/ &
-     &   fracmin, q_rfmin, qatom_rfmin, m_rfmin, rfmin_name, &
-     &   kdens_rfmin, isThermal
+      include 'torlh_namelists.h'
 
 ! Namelist in torica.inp for transfering data to process output
       namelist /ips/ toric_to_alla
@@ -519,94 +287,39 @@
          arg_inumin_Mode = "Maxwell"
          arg_isol_Mode = "1"
 
-      case(5)
+      case(5:6)
          call get_arg(1,cur_state_file)
          call get_arg(2,arg_toric_Mode)
          call get_arg(3,arg_inumin_Mode)
          call get_arg(4,arg_isol_Mode)
          call get_arg(5,arg_enorm)
-         
-         toricmode = trim(arg_toric_Mode)
-         if (toricmode == 'qldce') then
-            toricmode = 'qldce'
-         endif
-         
-		 if (trim(arg_inumin_Mode) == 'Maxwell') then
-			inumin = INUMIN_Maxwell
-		 else if (trim(arg_inumin_Mode) == 'nonMaxwell') then
-			inumin = INUMIN_nonMaxwell
-		 else
-			write (*,*) 'prepare_torlh_input_abr: unknown arg_inumin_Mode = ', arg_inumin_Mode
-			stop
-		 end if
+         if (iarg == 6) call get_arg(6,arg_npar)
 
-		 if (trim(arg_isol_Mode) == '0') then
-			isol = 0
-		 else if (trim(arg_isol_Mode) == '1') then
-			isol = 1
-		 else
-			write (*,*) 'prepare_torlh_input_abr: unknown arg_isol_Mode = ', arg_isol_Mode
-			stop
-                 end if
-
-      case(6)
-         call get_arg(1,cur_state_file)
-         call get_arg(2,arg_toric_Mode)
-         call get_arg(3,arg_inumin_Mode)
-         call get_arg(4,arg_isol_Mode)
-         call get_arg(5,arg_enorm)
-         call get_arg(6,arg_npar)
-         
-         toricmode = trim(arg_toric_Mode)
-         if (toricmode == 'qldce') then
-            toricmode = 'qldce'
-         endif
-         
-		 if (trim(arg_inumin_Mode) == 'Maxwell') then
-			inumin = INUMIN_Maxwell
-		 else if (trim(arg_inumin_Mode) == 'nonMaxwell') then
-			inumin = INUMIN_nonMaxwell
-		 else
-			write (*,*) 'prepare_torlh_input_abr: unknown arg_inumin_Mode = ', arg_inumin_Mode
-			stop
-		 end if
-
-		 if (trim(arg_isol_Mode) == '0') then
-			isol = 0
-		 else if (trim(arg_isol_Mode) == '1') then
-			isol = 1
-		 else
-			write (*,*) 'prepare_torlh_input_abr: unknown arg_isol_Mode = ', arg_isol_Mode
-			stop
-                 end if
-                 
-                               
-
-
-      case(2:3)
+      case default
          write(0,*) 'Error. Illegal number of arguments.'
          write(0,*) 'prepare torlh usage: '
-       	 write(0,*) 'zero args: uses default state file name'
-       	 write(0,*) 'one arg: current state file name'
-       	 write(0,*) 'five args: current state file, arg_toric_Mode, arg_inumin_Mode, &
-       	 		arg_isol_Mode, arg_enorm'
-       	 stop 'incorrect command line arguments'
-
-      case(7:)
-         write(0,*) 'Error. Illegal number of arguments.'
-         write(0,*) 'prepare torlh usage: '
-       	 write(0,*) 'zero args: uses default state file name'
-       	 write(0,*) 'one arg: current state file name'
-       	 write(0,*) 'five args: current state file, arg_toric_Mode, arg_inumin_Mode, &
-       	 		arg_isol_Mode, arg_enorm'
-       	 stop 'incorrect command line arguments'
+         write(0,*) 'zero args: uses default state file name'
+         write(0,*) 'one arg: current state file name'
+         write(0,*) 'five or six args: current state file, arg_toric_Mode, arg_inumin_Mode, ', &
+                    'arg_isol_Mode, arg_enorm, arg_npar'
+         stop 1
 
       end select
 
+      if (trim(arg_toric_Mode) /= 'toric') then
+         write(0,*) 'prepare_torlh_input_abr: unknown arg_toric_Mode = ', arg_toric_Mode
+         stop 1
+      end if
+      if (trim(arg_inumin_Mode) /= 'Maxwell' .and. trim(arg_inumin_Mode) /= 'nonMaxwell') then
+         write(0,*) 'prepare_torlh_input_abr: unknown arg_inumin_Mode = ', arg_inumin_Mode
+         stop 1
+      end if
+      if (arg_isol_Mode /= '0' .and. arg_isol_Mode /= '1') then
+         write(0,*) 'prepare_torlh_input_abr: unknown arg_isol_Mode = ', arg_isol_Mode
+         stop 1
+      end if
+
       WRITE (*,*) 'using ', trim(cur_state_file), ' as default state.'
-      WRITE (*,*) 'toricmode = ', toricmode
-      WRITE (*,*) 'inumin = ', inumin
-      WRITE (*,*) 'isol = ', isol
 
       call getlun(inp_unit,ierr)  ;  call getlun(out_unit,ierr)
 
@@ -632,28 +345,16 @@
 ! this will override the setting of NSPEC above !!!
 
       write(*,*) 'Prepare torlh input reading machine.inp'
-      open(unit=inp_unit, file='machine.inp', status='old', &
-              form='formatted')
-      INQUIRE(inp_unit, exist=lex)
-      IF (lex) THEN
-         IF (trim(toricmode) == 'qldce') THEN
-             write (*,*) 'reading namelist qldceinp'
-       			 read(inp_unit, nml = qldceinp)
-       			 !WRITE (*, nml = qldceinp)
-       			 WRITE (*,*)
-         END IF
-
-         read(inp_unit, nml = toricainp)
-         read(inp_unit, nml = equidata)
-      ELSE
-         write(*,*) &
-            'machine.inp does not exist or there was a read error'
-      END IF
+      open(unit=inp_unit, file='machine.inp', status='old', form='formatted')
+      read(inp_unit, nml = qldinp)
+      rewind(inp_unit)
+      read(inp_unit, nml = toricainp)
+      rewind(inp_unit)
+      read(inp_unit, nml = equidata)
+      rewind(inp_unit)
+      read(inp_unit, nml = nonmaxinp, iostat=io)
+      if (io > 0) stop 'error in namelist nonmaxinp of machine.inp'   ! io < 0: not there
       close(inp_unit)
-      IF (nspec > nspmx ) THEN
-         write(*,*) "Error, nspec > nspmx in torlh, reducing to nspmx"
-         nspec=nspmx
-      END IF
 
 ! Overwrite freqcy, pwtot, and enorm found in machine.inp
 
@@ -664,16 +365,35 @@
 		read(arg_enorm,*) enorm
 	  end if
 
-          if (trim(arg_npar) /= 'None') then
-                read(arg_npar,*) anzedg
-          end if
-!SF Overwrite psimap and phimap if in qldce mode
-      IF (trim(toricmode) == 'qldce') THEN
-         phimap = ps%rho_eq
-         psimap = sqrt(ps%psipol/ps%psipol(size(ps%rho_eq)))        
-      END IF   
+      if (trim(arg_npar) /= 'None') then
+         read(arg_npar,*) anzedg
+         nphi = 0      ! the value of machine.inp belongs to another anzedg
+      end if
 
-          
+! These follow from the way the code is used here
+      toricmode = 'toric'
+      wave = 'LH'
+      read(arg_isol_Mode,*) isol
+      iqld = 1
+      io_ncdf = 1; iwdisk = 1
+      inumin_e = 0
+      if (trim(arg_inumin_Mode) == 'nonMaxwell') inumin_e = 1
+      cql3d_file = 'cql3d.nc'
+
+! Landau damping of the electrons, form of the coefficients as for the absorption in TORIC
+      num_runs = 1
+      files_toric = ''; files_toric(1) = 'toric_sol.cdf'
+      pw_nphi = 0.0_rspec; pw_nphi(1) = 1.0_rspec
+      ispec_dql = -1; ispec_dql(1) = 0
+      ih_dql = -1; ih_dql(1) = 0
+      ascii_name = ''; ascii_name(1) = 'du0u0_input'
+      ascii_out = .true.
+      deltapsi = ps%psipol(ps%nrho_eq)    ! Wb/rad
+
+      igsmhd = 1; idprof = 1
+      equil_file = 'equigs.data'
+      profnt_file = 'equidt.data'
+
 !radial profiles generation, these are output to equilequ_file
       s_nrho_n = ps%nrho
       s_nrho_t = ps%nrho
@@ -699,6 +419,7 @@
 !     Then add index for non-therma species
       isp = ps%nspec_tha
 
+      toric_to_alla = 0
       toric_to_alla(1:isp)=(/ (i, i=1,isp) /)
       if (allocated(ps%nbeami)) then
          isp = isp + 1
@@ -723,6 +444,7 @@
 
 
       nspec = isp
+      if (nspec > nspmx) stop 'prepare_torlh_input_abr: too many ion species'
       mainsp = 1
 ! PTB - ends
 
@@ -732,23 +454,21 @@
       s_m_s(0:ps%nspec_th)    = ps%m_s(0:ps%nspec_th)
       s_q_s(0:ps%nspec_th)    = ps%q_s(0:ps%nspec_th)
 
-      idprof = 1  !use numerical profiles
-      gfile = trim(ps%eqdsk_file)
-
       open(unit=out_unit, file='torica.inp',                &
         status = 'unknown', form = 'formatted',delim='quote')
 
       WRITE (*,*) 'toricmode = ', toricmode
-      WRITE (*,*) 'inumin = ', inumin
+      WRITE (*,*) 'inumin_e = ', inumin_e
       WRITE (*,*) 'isol = ', isol
       WRITE (*,*) 'pwtot = ', pwtot
       WRITE (*,*) 'enorm = ', enorm
       WRITE (*,*) 'npar = ', anzedg
 
       write(out_unit, nml = toric_mode)
-      write(out_unit, nml = qldceinp)
+      write(out_unit, nml = qldinp)
       write(out_unit, nml = toricainp)
       write(out_unit, nml = equidata)
+      if (inumin_e == 1) write(out_unit, nml = nonmaxinp)
       write(out_unit, nml = ips)
 
       close(out_unit)
@@ -1137,7 +857,7 @@
       DO i=minlun,maxlun
         INQUIRE (unit=i,opened=busy)
         IF (.NOT.busy) THEN
-           ilun=1
+           ilun=i
            RETURN
         END IF
       END DO

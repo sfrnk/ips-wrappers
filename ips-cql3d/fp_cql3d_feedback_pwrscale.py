@@ -8,9 +8,11 @@ import subprocess
 import getopt
 import shutil
 import string
-from  component import Component
+from ipsframework import Component
 from netCDF4 import *
-from simple_file_editing_functions import get_lines, lines_to_variable_dict
+from launch_options import run_task
+from new_files import remove_old, require_new
+from cqlinput import convert_cqlinput, cql3d_output_file as output_file_name
 
 class cql3d(Component):
     def __init__(self, services, config):
@@ -49,7 +51,6 @@ class cql3d(Component):
     # later
         try:
             NPROC = self.NPROC
-            NPPN = self.NPPN
             BIN_PATH = self.BIN_PATH
             INPUT_FILES = self.INPUT_FILES
             OUTPUT_FILES = self.OUTPUT_FILES
@@ -74,16 +75,16 @@ class cql3d(Component):
         arg_enorm = self.try_get_config_param(services,'ENORM', optional = True)
 
         arg_eqover = 'n'
-        arg_eqover = self.try_get_config_param(services,'EQ_OVERRIDE', optional=True)
+        arg_eqover = self.try_get_config_param(services,'EQ_OVERRIDE', optional=True) or 'n'
 
         
     # Copy plasma state files over to working directory
         try:
           services.stage_state()
         except Exception as e:
-          print('Error in call to stage_plasma_state()' , e)
-          services.error('Error in call to stage_plasma_state()')
-          raise Exception('Error in call to stage_plasma_state()')
+          print('Error in call to stage_state()' , e)
+          services.error('Error in call to stage_state()')
+          raise Exception('Error in call to stage_state()')
         
     # Get input files  
         try:
@@ -211,9 +212,9 @@ class cql3d(Component):
         try:
           services.update_state()
         except Exception as e:
-          print('Error in call to update_plasma_state()', e)
-          services.error('Error in call to update_plasma_state()')
-          raise Exception('Error in call to update_plasma_state()')
+          print('Error in call to update_state()', e)
+          services.error('Error in call to update_state()')
+          raise Exception('Error in call to update_state()')
      
     # Archive output files
     # N.B.  prepare_cql3d_input in init mode does not produce a complete set 
@@ -286,15 +287,14 @@ class cql3d(Component):
 
         prepare_input_bin = os.path.join(self.BIN_PATH, 'prepare_cql3d_input')
         process_output_bin  = os.path.join(self.BIN_PATH, 'process_cql3d_output')
-        cql3d_bin = os.path.join(self.BIN_PATH, 'cql3d')
 
     # Copy plasma state files over to working directory
         try:
           services.stage_state()
         except Exception as e:
-          print('Error in call to stage_plasma_state()' , e)
-          services.error('Error in call to stage_plasma_state()')
-          raise Exception('Error in call to stage_plasma_state()')
+          print('Error in call to stage_state()' , e)
+          services.error('Error in call to stage_state()')
+          raise Exception('Error in call to stage_state()')
 
         cur_state_file = services.get_config_param('CURRENT_STATE')
         cur_eqdsk_file = services.get_config_param('CURRENT_EQDSK')
@@ -312,7 +312,7 @@ class cql3d(Component):
 
     # Copy current eqdsk file to generic name -> eqdsk
         arg_eqover = 'n'
-        arg_eqover = self.try_get_config_param(services,'EQ_OVERRIDE', optional=True)
+        arg_eqover = self.try_get_config_param(services,'EQ_OVERRIDE', optional=True) or 'n'
         print('eqdsk override: ', arg_eqover)
         if (arg_eqover == 'n'):
             try:
@@ -426,19 +426,16 @@ class cql3d(Component):
             pwrscale = kwargs.get('pwrscale_arg')
             self.change_cql3d_pwrscale_dbb(pwrscale)
 
+          convert_cqlinput(self)
+
 #     Launch cql3d - N.B: Path to executable is in config parameter CQL3D_BIN
           print('fp_cql3d: launching cql3d')
           cwd = services.get_working_dir()
-          task_id = services.launch_task(self.NPROC, cwd, self.CQL3D_BIN, task_ppn=self.NPPN, logfile='log.cql3d')
-          retcode = services.wait_task(task_id)
-
-#          command = 'srun -N 12 -n 64  -c 6 /project/projectdirs/m77/CompX/CQL3D/master/xcql3d_mpi_intel.cori 2>>log.stdErr 1>>log.stdOut'
-#          retcode = subprocess.call(command.split(), stdout = log_file,\
-#                                    stderr = subprocess.STDOUT)
-          if (retcode != 0):
-              print('Error executing command: ', cql3d_bin)
-              services.error('Error executing cql3d')
-              raise
+          cql3d_output_file = output_file_name('cqlinput')
+          remove_old([cql3d_output_file])
+          time_limit = float(getattr(self, 'CQL3D_TIME_LIMIT', -1)) #(s), -1: no limit
+          run_task(self, self.NPROC, self.CQL3D_BIN, 'log.cql3d', timeout=time_limit)
+          require_new([cql3d_output_file], 'CQL3D')
 
 # If this is the first step in a pwrscale iteration, and restart = 'disabled' (i.e. this
 # is first time cql3d has run) save the cql3d.nc file to initial_distrfunc.nc.   
@@ -449,11 +446,6 @@ class cql3d(Component):
 
     # Call process_output - step
           print('fp_cql3d step: calling process_output')          
-
-# Get cql3d_output_file file name <--> mnemonic from cqlinput file
-          lines = get_lines('cqlinput')
-          cql3d_output_file = lines_to_variable_dict(lines)['MNEMONIC'].strip("'") + ".nc"
-          print('cql3d_output_file = ', cql3d_output_file)
 
           log_file = open('log_process_cql3d_output', 'w')
           mode = 'step'
@@ -470,36 +462,24 @@ class cql3d(Component):
               services.error('Error executing cql3d process_output')
               raise Exception('Error executing cql3d process_output')
           
-# Copy generic cql3d partial plasma state file -> FP_CQL3D_cur_state_file  [correct??,
-#          try:
-#            partial_file = cwd + '/FP_CQL3D_' + cur_state_file
-#            print('partial_file ', partial_file)
-#            shutil.copyfile('FP_CQL3D_PARTIAL_STATE', partial_file )
-#          except IOError as xxx_todo_changeme8:
-#            (errno, strerror) = xxx_todo_changeme8.args
-#            print('Error copying file %s to %s' % ('cur_state.cdf', cur_state_file, strerror))
-#            raise
-
-
-# Merge partial plasma state containing updated CQL3D data  [BH]
-#          try:
-#             services.merge_current_plasma_state(partial_file, logfile='log.update_state')
-#             print('merged CQL3D plasma state data ', partial_file)
-#          except Exception as e:
-#             print('Error in call to merge_current_plasma_state(' , partial_file, ')')
-#             self.services.error('Error in call to merge_current_plasma_state')
-#             raise Exception('Error in call to merge_current_plasma_state')
+# Merge partial plasma state containing updated CQL3D data. process_cql3d_output only writes it for LH
+          if cql3d_output == 'LH':
+              partial_file = os.path.join(cwd, 'FP_CQL3D_' + cur_state_file)
+              shutil.copyfile('FP_CQL3D_PARTIAL_STATE', partial_file)
+              services.merge_current_state(partial_file, logfile='log.update_state')
+              print('merged CQL3D plasma state data ', partial_file)
 
   # Update plasma state files in plasma_state work directory, but only cur_cql_file
   # and cur_ImChizz_inp_file if there is one.
   # This way it can be used concurrently without overwriting other plasma state files.
           print('CURRENT_CQL = ', cur_cql_file)
-          shutil.copyfile(cql3d_output_file,cur_cql_file)
+          if cql3d_output_file != cur_cql_file:
+              shutil.copyfile(cql3d_output_file,cur_cql_file)
           try:
              if cur_cql_file != None:
-               services.update_plasma_state([cur_cql_file])
+               services.update_state([cur_cql_file])
           except Exception:
-             logMsg = 'Error in call to update_plasma_state()'
+             logMsg = 'Error in call to update_state()'
              self.services.exception(logMsg)
              raise 
             

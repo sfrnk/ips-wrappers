@@ -723,9 +723,15 @@ c
 c
 cBH???:  How does IPS know name FP_CQL3D_PARTIAL_STATE???
 cWael_to_BH:  Only needed here and in fp_cql3d_genray.py, as I understand.
-!      SF 12/15/2022 commented out for now seems to be breaking on IC case
-!      CALL PS_WRITE_UPDATE_FILE('FP_CQL3D_PARTIAL_STATE', ierr)
-!      WRITE (*,*) "Stored Partial FP_CQL3D Plasma State"
+!      SF 12/15/2022 not for IC, where it seemed to break
+      if (cql3d_output.eq.'LH') then
+         CALL PS_WRITE_UPDATE_FILE('FP_CQL3D_PARTIAL_STATE', ierr)
+         if (ierr .ne. 0) then
+            WRITE (*,*) "cannot write FP_CQL3D_PARTIAL_STATE"
+            stop 1
+         endif
+         WRITE (*,*) "Stored Partial FP_CQL3D Plasma State"
+      endif
 
       contains
 

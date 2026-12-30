@@ -11,7 +11,7 @@ import subprocess
 import getopt
 import shutil
 import math
-from component import Component
+from ipsframework import Component
 from netCDF4 import *
 
 class generic_driver(Component):
@@ -43,7 +43,7 @@ class generic_driver(Component):
         services.stage_input_files(self.INPUT_FILES)
 
       # get list of ports
-        ports = services.getGlobalConfigParameter('PORTS')
+        ports = services.get_config_param('PORTS')
         port_names = ports['NAMES'].split()
         print('PORTS =', port_names)
         port_dict = {}
@@ -135,7 +135,7 @@ class generic_driver(Component):
             print (' ')
 
       # Is this a simulation startup or restart
-        sim_mode = services.getGlobalConfigParameter('SIMULATION_MODE')
+        sim_mode = services.get_config_param('SIMULATION_MODE')
         print('SIMULATION_MODE =', sim_mode)
 
       # Get timeloop for simulation
@@ -185,7 +185,7 @@ class generic_driver(Component):
 
        # Get Portal RUNID and save to a file
         run_id = services.get_config_param('PORTAL_RUNID')
-        sym_root = services.getGlobalConfigParameter('SIM_ROOT')
+        sym_root = services.get_config_param('SIM_ROOT')
         path = os.path.join(sym_root, 'PORTAL_RUNID')
         runid_file = open(path, 'a')
         runid_file.writelines(run_id + '\n')
@@ -209,7 +209,7 @@ class generic_driver(Component):
 # ------------------------------------------------------------------------------
 
 
-        print(' \nZeroth step - Run torlh only in toric mode and qldce mode for Maxwellian')
+        print(' \nZeroth step - Run toric only, for Maxwellian electrons')
         if sim_mode == 'NORMAL' :   # i.e. not RESTART do Maxwellian runs
             t = tlist_str[0]
             print (' ')
@@ -222,16 +222,7 @@ class generic_driver(Component):
                 message = 'RF_LH toric mode step failed'
                 print(message)
                 services.exception(message)
-                raise 
-
-            try:
-                services.call(rf_lhComp, 'step', t, toric_Mode = 'qldce', \
-                inumin_Mode = 'Maxwell' , isol_Mode = '1')
-            except Exception:
-                message = 'RF_LH qldce mode step failed'
-                print(message)
-                services.exception(message)
-                raise 
+                raise
 
         # Iterate through the timeloop, or in this case iteration loop
         for t in tlist_str[1:len(timeloop)]:
@@ -265,15 +256,6 @@ class generic_driver(Component):
                 inumin_Mode = 'nonMaxwell' , isol_Mode = '1')
             except Exception:
                 message = 'RF_LH toric mode step failed'
-                print(message)
-                services.exception(message)
-                raise 
-
-            try:
-                services.call(rf_lhComp, 'step', t, toric_Mode = 'qldce', \
-                inumin_Mode = 'nonMaxwell' , isol_Mode = '1')
-            except Exception:
-                message = 'RF_LH qldce mode step failed'
                 print(message)
                 services.exception(message)
                 raise 
@@ -371,7 +353,7 @@ class generic_driver(Component):
 
       #  Copy data from next plasma state (if there is one) to current plasma state
         try:
-            next_state_file = services.get_config_param('NEXT_STATE')
+            next_state_file = self.services.get_config_param('NEXT_STATE')
             shutil.copyfile(next_state_file, cur_state_file)
         except Exception as e:
             pass

@@ -130,10 +130,12 @@ import subprocess
 #import getopt
 import shutil
 #import string
-from component import Component
+from ipsframework import Component
 from netCDF4 import *
 from simple_file_editing_functions import get_lines, put_lines, edit_nml_file
 from get_IPS_config_parameters import get_global_param, get_component_param
+from launch_options import run_task
+from new_files import remove_old, require_new
 
 
 class genray(Component):
@@ -349,11 +351,11 @@ class genray(Component):
 
     # Copy plasma state files over to working directory
         try:
-            services.stage_plasma_state()
+            services.stage_state()
         except Exception as e:
-            print('Error in call to stage_plasma_state()', e)
-            services.error('Error in call to stage_plasma_state()')
-            raise Exception('Error in call to stage_plasma_state()')
+            print('Error in call to stage_state()', e)
+            services.error('Error in call to stage_state()')
+            raise Exception('Error in call to stage_state()')
 
     # Get input files
         try:
@@ -431,11 +433,11 @@ class genray(Component):
 
     # Update plasma state files in plasma_state work directory
         try:
-            services.update_plasma_state()
+            services.update_state()
         except Exception as e:
-            print('Error in call to update_plasma_state()', e)
-            services.error('Error in call to update_plasma_state()')
-            raise Exception('Error in call to update_plasma_state()')
+            print('Error in call to update_state()', e)
+            services.error('Error in call to update_state()')
+            raise Exception('Error in call to update_state()')
 
     # Archive output files
     # N.B.  prepare_genray_input in init mode does not produce a complete set
@@ -532,11 +534,11 @@ class genray(Component):
 
     # Copy plasma state files over to working directory
         try:
-            services.stage_plasma_state()
+            services.stage_state()
         except Exception as e:
-            print('Error in call to stage_plasma_state()', e)
-            services.error('Error in call to stage_plasma_state()')
-            raise Exception('Error in call to stage_plasma_state()')
+            print('Error in call to stage_state()', e)
+            services.error('Error in call to stage_state()')
+            raise Exception('Error in call to stage_state()')
 
         cur_state_file = services.get_config_param('CURRENT_STATE')
         cur_eqdsk_file = services.get_config_param('CURRENT_EQDSK')
@@ -607,7 +609,7 @@ class genray(Component):
                 self, services, zero_rf_power_bin_string)
             retcode = subprocess.call([zero_RF_power, cur_state_file])
             if (retcode != 0):
-                message = 'Error executing ', zero_rf_power_bin
+                message = 'Error executing ' + zero_RF_power
                 self.services.error(message)
                 raise Exception(message)
 
@@ -642,14 +644,9 @@ class genray(Component):
     # Launch genray - N.B: Path to executable is in config parameter
     # GENRAY_BIN
             print('rf_genray: launching genray')
-            cwd = services.get_working_dir()
-            task_id = services.launch_task(
-                self.NPROC, cwd, self.GENRAY_BIN, logfile='log.genray')
-            retcode = services.wait_task(task_id)
-            if (retcode != 0):
-                print('Error executing command: ', self.GENRAY_BIN)
-                services.error('Error executing genray')
-                raise Exception('Error executing genray')
+            remove_old(['genray.nc'])
+            run_task(self, self.NPROC, self.GENRAY_BIN, 'log.genray')
+            require_new(['genray.nc'], 'GENRAY')
 
         # Call process_output - step
             print('rf_genray step: calling process_output')
@@ -685,13 +682,11 @@ class genray(Component):
 
 # Merge partial plasma state containing updated EC data
         try:
-            services.merge_current_plasma_state(
+            services.merge_current_state(
                 partial_file, logfile='log.update_state')
             print('merged GENRAY plasma state data ', partial_file)
         except Exception as e:
-            (errno, strerror) = e.args
-            print('Error in call to merge_current_plasma_state(', partial_file, ')'\
-            , strerror)
+            print('Error in call to merge_current_state(', partial_file, ')', e)
             self.services.error('Error in call to merge_current_plasma_state')
             raise Exception('Error in call to merge_current_plasma_state')
 
@@ -702,9 +697,9 @@ class genray(Component):
             self, services, 'CURRENT_DQL', optional=True)
         try:
             if dql_file is not None:
-                services.update_plasma_state([dql_file])
+                services.update_state([dql_file])
         except Exception:
-            logMsg = 'Error in call to update_plasma_state ' + cur_dql_file
+            logMsg = 'Error in call to update_state ' + dql_file
             self.services.exception(logMsg)
             raise
 

@@ -100,9 +100,11 @@ import subprocess
 import getopt
 import shutil
 import string
-from  component import Component
+from ipsframework import Component
 from get_IPS_config_parameters import get_global_param, get_component_param
-from simple_file_editing_functions import get_lines, lines_to_variable_dict
+from launch_options import run_task
+from new_files import remove_old, require_new
+from cqlinput import convert_cqlinput, cql3d_output_file as output_file_name
 
 class cql3d(Component):
     def __init__(self, services, config):
@@ -147,6 +149,11 @@ class cql3d(Component):
         cql3d_nml = get_component_param(self, services, 'CQL3D_NML')
         nsteps_str = get_component_param(self, services, 'NSTEPS_STR',optional=True)
         deltat_str = get_component_param(self, services, 'DELTAT_STR',optional=True)
+        cql3d_mode = get_component_param(self, services, 'CQL3D_MODE')
+        cql3d_output = get_component_param(self, services, 'CQL3D_OUTPUT')
+        cql3d_nml = get_component_param(self, services, 'CQL3D_NML')
+        nsteps_str = get_component_param(self, services, 'NSTEPS_STR',optional=True)
+        deltat_str = get_component_param(self, services, 'DELTAT_STR',optional=True)
         ps_add_nml = get_component_param(self, services, 'PS_ADD_NML')
 
         # enorm which is used here and in cql3d
@@ -155,15 +162,15 @@ class cql3d(Component):
 
     # Copy plasma state files over to working directory
         try:
-          services.stage_plasma_state()
+          services.stage_state()
         except Exception as e:
-          print('Error in call to stage_plasma_state()' , e)
-          services.error('Error in call to stage_plasma_state()')
-          raise Exception('Error in call to stage_plasma_state()')
+          print('Error in call to stage_state()' , e)
+          services.error('Error in call to stage_state()')
+          raise Exception('Error in call to stage_state()')
         
     # Get input files  
         try:
-          services.stage_input_files(INPUT_FILES)
+          services.stage_input_files(self.INPUT_FILES)
         except Exception as e:
           print('Error in call to stageInputFiles()' , e)
           services.error('Error in call to stageInputFiles()')
@@ -214,7 +221,7 @@ class cql3d(Component):
             raise Exception('Error copying cur_eqdsk_file -> eqdsk')
 
     # Copy current Dql file to generic name -> genray.nc
-        if cur_dql_file != 'genray.nc':
+        if cur_dql_file not in [None, 'genray.nc']:
             try:
                 shutil.copyfile(cur_dql_file, 'genray.nc')
             except IOError as xxx_todo_changeme1:
@@ -275,11 +282,11 @@ class cql3d(Component):
 
     # Update plasma state files in plasma_state work directory
         try:
-          services.update_plasma_state()
+          services.update_state()
         except Exception as e:
-          print('Error in call to update_plasma_state()', e)
-          services.error('Error in call to update_plasma_state()')
-          raise Exception('Error in call to update_plasma_state()')
+          print('Error in call to update_state()', e)
+          services.error('Error in call to update_state()')
+          raise Exception('Error in call to update_state()')
      
     # Archive output files
     # N.B.  prepare_cql3d_input in init mode does not produce a complete set 
@@ -354,15 +361,14 @@ class cql3d(Component):
 
         prepare_input_bin = os.path.join(self.BIN_PATH, 'prepare_cql3d_input')
         process_output_bin  = os.path.join(self.BIN_PATH, 'process_cql3d_output')
-        cql3d_bin = os.path.join(self.BIN_PATH, 'cql3d')
 
     # Copy plasma state files over to working directory
         try:
-          services.stage_plasma_state()
+          services.stage_state()
         except Exception as e:
-          print('Error in call to stage_plasma_state()' , e)
-          services.error('Error in call to stage_plasma_state()')
-          raise Exception('Error in call to stage_plasma_state()')
+          print('Error in call to stage_state()' , e)
+          services.error('Error in call to stage_state()')
+          raise Exception('Error in call to stage_state()')
 
     # Get global configuration parameters
         cur_state_file = get_global_param(self, services, 'CURRENT_STATE')
@@ -389,7 +395,7 @@ class cql3d(Component):
             raise Exception('Error copying cur_eqdsk_file -> eqdsk')
 
 # Copy current Dql file to generic name -> genray.nc
-        if cur_dql_file != 'genray.nc':
+        if cur_dql_file not in [None, 'genray.nc']:
           try:
             shutil.copyfile(cur_dql_file, 'genray.nc')
           except IOError as xxx_todo_changeme2:
@@ -434,7 +440,7 @@ class cql3d(Component):
         command = prepare_input_bin + ' ' + ips_mode + ' ' + cql3d_mode  + ' ' +\
         cql3d_output + ' ' + cql3d_nml + ' ' + restart + ' ' + ps_add_nml
         if nsteps_str != None:
-            command = command+ ' ' + steps_str
+            command = command+ ' ' + nsteps_str
 
         if deltat_str != None:
             command = command+' ' + deltat_str
@@ -457,22 +463,17 @@ class cql3d(Component):
         print('fp_cql3d: launching cql3d')
 # ptb: Need to first copy the cqlinput_new file to cqlinput
         shutil.copyfile('cqlinput_new', 'cqlinput')
+        convert_cqlinput(self)
         cwd = services.get_working_dir()
-        task_id = services.launch_task(self.NPROC, cwd, self.CQL3D_BIN, task_ppn=self.NPPN, logfile='log.cql3d')
-        retcode = services.wait_task(task_id)
-        if (retcode != 0):
-          print('Error executing command: ', cql3d_bin)
-          services.error('Error executing cql3d')
-          raise Exception('Error executing cql3d')
+        cql3d_output_file = output_file_name('cqlinput')
+        remove_old([cql3d_output_file])
+        time_limit = float(getattr(self, 'CQL3D_TIME_LIMIT', -1)) #(s), -1: no limit
+        run_task(self, self.NPROC, self.CQL3D_BIN, 'log.cql3d', timeout=time_limit)
+        require_new([cql3d_output_file], 'CQL3D')
 
 # Call process_output - step
         print('fp_cql3d step: calling process_output')
 
-# Get cql3d_output_file file name <--> mnemonic from cqlinput file
-        lines = get_lines('cqlinput')
-        cql3d_output_file = lines_to_variable_dict(lines)['MNEMONIC'].strip("'") + ".nc"
-        print('cql3d_output_file = ', cql3d_output_file)
-  
         log_file = open('log_process_cql3d_output', 'w')
         mode = 'step'
 # ptb;          command = process_output_bin + ' ' +  cql3d_mode
@@ -489,24 +490,12 @@ class cql3d(Component):
           services.error('Error executing cql3d process_output')
           raise Exception('Error executing cql3d process_output')
     
-# Copy generic cql3d partial plasma state file -> FP_CQL3D_cur_state_file  [correct??, BH]
-        try:
-          partial_file = cwd + '/FP_CQL3D_' + cur_state_file
-          shutil.copyfile('FP_CQL3D_PARTIAL_STATE', partial_file )
-        except IOError as xxx_todo_changeme8:
-          (errno, strerror) = xxx_todo_changeme8.args
-          print('Error copying file %s to %s' % ('cur_state.cdf', cur_state_file, strerror))
-          raise
-
-
-# Merge partial plasma state containing updated CQL3D data  [BH]
-        try:
-           services.merge_current_plasma_state(partial_file, logfile='log.update_state')
-           print('merged CQL3D plasma state data ', partial_file)
-        except Exception as e:
-           print('Error in call to merge_current_plasma_state(' , partial_file, ')')
-           self.services.error('Error in call to merge_current_plasma_state')
-           raise Exception('Error in call to merge_current_plasma_state')
+# Merge partial plasma state containing updated CQL3D data. process_cql3d_output only writes it for LH
+        if cql3d_output == 'LH':
+            partial_file = os.path.join(cwd, 'FP_CQL3D_' + cur_state_file)
+            shutil.copyfile('FP_CQL3D_PARTIAL_STATE', partial_file)
+            services.merge_current_state(partial_file, logfile='log.update_state')
+            print('merged CQL3D plasma state data ', partial_file)
 
   # Update plasma state files in plasma_state work directory, but only cur_cql_file
   # and cur_ImChizz_inp_file if there is one.
@@ -514,16 +503,18 @@ class cql3d(Component):
         print('CURRENT_CQL = ', cur_cql_file, '  cur_ImChizz_inp_file = ', cur_ImChizz_inp_file)
         try:
            if cur_cql_file != None:
-             services.update_plasma_state([cur_cql_file])
+             if cur_cql_file != cql3d_output_file:
+               shutil.copyfile(cql3d_output_file, cur_cql_file)
+             services.update_state([cur_cql_file])
         except Exception:
-           logMsg = 'Error in call to update_plasma_state()'
+           logMsg = 'Error in call to update_state()'
            self.services.exception(logMsg)
            raise 
         try:
            if cur_ImChizz_inp_file != None:
-             services.update_plasma_state([cur_ImChizz_inp_file])
+             services.update_state([cur_ImChizz_inp_file])
         except Exception:
-           logMsg = 'Error in call to update_plasma_state()'
+           logMsg = 'Error in call to update_state()'
            self.services.exception(logMsg)
            raise 
         
