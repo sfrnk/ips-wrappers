@@ -164,7 +164,7 @@ import getopt
 import shutil
 import string
 import datetime
-from  component import Component
+from ipsframework import Component
 from netCDF4 import *
 from simple_file_editing_functions import put_lines
 from get_IPS_config_parameters import get_global_param, get_component_param
@@ -239,7 +239,7 @@ class generic_ps_init (Component):
                 self.services.exception(logMsg)
                 raise
 
-            cur_state_file = self.services.get_global_param('CURRENT_STATE')
+            cur_state_file = get_global_param(self, services, 'CURRENT_STATE')
 
             # Update ps%t0, ps%t1 and ps%tfinal.
             # Note ps%tinit stays the same in the plasma state file,
@@ -276,7 +276,7 @@ class generic_ps_init (Component):
             if init_mode in ['touch_only', 'TOUCH_ONLY'] :
                 # Update plasma state
                 try:
-                    services.update_plasma_state()
+                    services.update_state()
                 except Exception as e:
                     print('Error in call to updatePlasmaState()', e)
                     raise
@@ -359,7 +359,7 @@ class generic_ps_init (Component):
             # init from machine description file and possibly sconfig file
             if init_mode in ['mdescr', 'MDESCR', 'mixed', 'MIXED'] :
                 MDESCR_FILE = get_component_param(self, services, 'MDESCR_FILE')
-                nml_lines.append(' mdescr_file = ' + MDESCR_FILE + '\n')
+                nml_lines.append(' mdescr_file = \"'+ MDESCR_FILE+'\"\n')
                 SCONFIG_FILE = get_component_param(self, services, 'SCONFIG_FILE', \
                 optional = 'TRUE')
 
@@ -367,13 +367,6 @@ class generic_ps_init (Component):
                    SCONFIG_FILE = ' '
                 else:
                     nml_lines.append(' sconfig_file = \"' + SCONFIG_FILE + '\"\n')
-
-                INPUT_EQDSK_FILE = get_component_param(self, services, 'INPUT_EQDSK_FILE', \
-                optional = True)
-                if (INPUT_EQDSK_FILE is None) or (len(INPUT_EQDSK_FILE) == 0):
-                   INPUT_EQDSK_FILE = ' '
-                else:
-                   nml_lines.append(' input_eqdsk_file = \"' + INPUT_EQDSK_FILE + '\"\n')
 
 # ------------------------------------------------------------------------------
 			# For init_mode = mixed add input_state_file to namelist
@@ -448,9 +441,9 @@ class generic_ps_init (Component):
 
 # Update plasma state
         try:
-            services.update_plasma_state()
+            services.update_state()
         except Exception as e:
-            print('Error in call to updatePlasmaState()', e)
+            print('Error in call to update_state()', e)
             raise
 
 # "Archive" output files in history directory
@@ -467,7 +460,7 @@ class generic_ps_init (Component):
         print('generic_ps_init.checkpoint() called')
 
         services = self.services
-        services.stage_plasma_state()
+        services.stage_state()
         services.save_restart_files(timestamp, self.RESTART_FILES)
 
 

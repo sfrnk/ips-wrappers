@@ -5,6 +5,13 @@ __pycache__/
 # C extensions
 *.so
 
+# Fortran extensions
+*.o
+*.mod
+
+# emacs autosaves
+*~
+
 # Distribution / packaging
 .Python
 env/
@@ -54,3 +61,6 @@ docs/_build/
 target/
 
 *.swp
+
+# Fortran build files
+make-result

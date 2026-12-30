@@ -1,6 +1,6 @@
 #! /usr/bin/env python
 """ Version 1 (Batchelor 7/23/2017)
-Driver for torlh/cql3d iteration with logic exposed here rather than buried in the 
+Driver for toric/cql3d iteration with logic exposed here rather than buried in the 
  components.  Adapted from generic_driver.py
 """
 from __future__ import print_function
@@ -11,7 +11,10 @@ import subprocess
 import getopt
 import shutil
 import math
-from component import Component
+import toric_reader
+import h5py
+from ipsframework import Component
+import numpy as np
 from netCDF4 import *
 
 class toric_driver(Component):
@@ -43,7 +46,7 @@ class toric_driver(Component):
         services.stage_input_files(self.INPUT_FILES)
 
       # get list of ports
-        ports = services.getGlobalConfigParameter('PORTS')
+        ports = services.get_config_param('PORTS')
         port_names = ports['NAMES'].split()
         print('PORTS =', port_names)
         port_dict = {}
@@ -124,16 +127,7 @@ class toric_driver(Component):
             port_dict['FP'] = fpComp
             port_id_list.append(fpComp)
             print (' ')
-
-        if 'DIEL' in port_names:
-            dielComp = services.get_port('DIEL')
-            if(dielComp ==None):
-                print('Error accessing dielectric component')
-                raise
-            port_dict['DIEL'] = dielComp
-            port_id_list.append(dielComp)
-            print (' ')
-            
+        
         if 'MONITOR' in port_names:
             monitorComp = services.get_port('MONITOR')
             if(monitorComp == None):
@@ -144,7 +138,7 @@ class toric_driver(Component):
             print (' ')
 
       # Is this a simulation startup or restart
-        sim_mode = services.getGlobalConfigParameter('SIMULATION_MODE')
+        sim_mode = services.get_config_param('SIMULATION_MODE')
         print('SIMULATION_MODE =', sim_mode)
 
       # Get timeloop for simulation
@@ -179,31 +173,56 @@ class toric_driver(Component):
         if 'FP' in port_names:
             self.component_call(services, 'FP', fpComp, init_mode, t)
 
-        if 'DIEL' in port_names:
-            self.component_call(services, 'DIEL', dielComp, init_mode, t)
-            
         if 'MONITOR' in port_names:
             self.component_call(services, 'MONITOR', monitorComp, init_mode, t)
 
-      # Get plasma state files into driver work directory and copy to psn if there is one
+        # Get plasma state files into driver work directory and copy to psn if there is one
         services.stage_state()
         cur_state_file = services.get_config_param('CURRENT_STATE')
-        try:
-            next_state_file = services.get_config_param('NEXT_STATE')
-            shutil.copyfile(cur_state_file, next_state_file)
-        except Exception as e:
-            print('toric_driver: No NEXT_STATE file ', e)        
-        services.update_state()
-
-       # Get Portal RUNID and save to a file
+        
+        # Get Portal RUNID and save to a file
         run_id = services.get_config_param('PORTAL_RUNID')
-        sym_root = services.getGlobalConfigParameter('SIM_ROOT')
+        sym_root = services.get_config_param('SIM_ROOT')
         path = os.path.join(sym_root, 'PORTAL_RUNID')
-        runid_file = open(path, 'a')
-        runid_file.writelines(run_id + '\n')
-        runid_file.close()
+        specs = services.get_config_param('SPECS')
+        if specs in ['CUSTOM','Custom','custom']:
+            custom_specs_list = self.get_config_param(services,'CUSTOM_SPECS').split(' ')
+            custom_specs = ", ".join(custom_specs_list)
+            N_gen = len(custom_specs_list)
 
-       # Post init processing: stage plasma state, stage output
+        rfpwr_arg = services.get_config_param('RFPWR_IC')
+
+        # If pwrscale is in config parameters use power rescaling
+        arg_pwrscale = self.get_config_param(services,'PWRSCALE',optional= True)
+        if arg_pwrscale!=None:
+            if arg_pwrscale.strip() in [True, 'true', 'True', 'TRUE']: 
+                pwrscale_on = True
+                #create powerscale hdf5 file now uses ngena value to set maximum
+                #number of values in pwrscale hdf5
+                ngena = 4
+                pwrscale = np.full(ngena,1.0)
+                pfrac_toric = np.full(ngena,1.0)
+                pfrac_cql3d = np.full(ngena,1.0)
+                pwrtarget = float(rfpwr_arg)
+                pwrscale_f =h5py.File('pwrscale.hdf5','w')
+                pwrtarget_dset = pwrscale_f.create_dataset("pwrtarget",data=pwrtarget)
+                pscale_dset = pwrscale_f.create_dataset("pwrscale",data=pwrscale)
+                pfrac_toric_dset = pwrscale_f.create_dataset("pfrac_toric",data=pfrac_toric)
+                pfrac_cql3d_dset = pwrscale_f.create_dataset("pfrac_cql3d",data=pfrac_cql3d)
+                pwrscale_f.close()
+                # Update plasma state files in plasma_state work directory
+                try:
+                    services.update_state()
+                except Exception:
+                    logMsg = 'Error in call to update_plasma_state()'
+                    self.services.exception(logMsg)
+                    raise
+            else:
+                pwrscale_on = False
+        else:
+            pwrscale_on=False
+        
+        # Post init processing: stage plasma state, stage output
         services.stage_output_files(t, self.OUTPUT_FILES)
 
         print(' init sequence complete')
@@ -221,7 +240,7 @@ class toric_driver(Component):
 # ------------------------------------------------------------------------------
 
 
-        print(' \nZeroth step - Run torlh only in toric mode and qldci mode for Maxwellian')
+        print('Zeroth step - Run toric only in toric mode and qldci mode for Maxwellian')
         if sim_mode == 'NORMAL' :   # i.e. not RESTART do Maxwellian runs
             t = tlist_str[0]
             print (' ')
@@ -229,67 +248,178 @@ class toric_driver(Component):
             services.update_time_stamp(t)
 
             try:
-                services.call(rf_icComp, 'step', t, toric_Mode = 'toric', inumin_Mode = 'Maxwell' , isol_Mode = '1')
+                services.call(rf_icComp, 'step', t, toric_Mode = 'toric', \
+                              inumin_Mode = 'Maxwell' , isol_Mode = '1', \
+                              save_output = 'False', pwrscale_on=pwrscale_on)
             except Exception:
-                message = 'RF_LH toric mode step failed'
+                message = 'RF_IC toric mode step failed'
                 print(message)
                 services.exception(message)
                 raise 
+   
+            if(specs=='MIN'):
+                try:
+                    services.call(rf_icComp, 'step', t, toric_Mode = 'qldci', \
+                                  inumin_Mode = 'Maxwell' , isol_Mode = '1', \
+                                  save_output = 'True')
+                except Exception:
+                    message = 'RF_IC qldci mode step failed'
+                    print(message)
+                    services.exception(message)
+                    raise
 
-            try:
-                services.call(rf_icComp, 'step', t, toric_Mode = 'qldci', \
-                inumin_Mode = 'Maxwell' , isol_Mode = '1')
-            except Exception:
-                message = 'RF_LH qldci mode step failed'
-                print(message)
-                services.exception(message)
-                raise 
+            if(specs=='MIN+'):
+                try:
+                    services.call(rf_icComp, 'step', t, toric_Mode = 'qldci1', \
+                                  inumin_Mode = 'Maxwell' , isol_Mode = '1', \
+                                  save_output = 'False')
+                except Exception:
+                    message = 'RF_IC qldci mode step failed'
+                    print(message)
+                    services.exception(message)
+                    raise
+                try:
+                    services.call(rf_icComp, 'step', t, toric_Mode = 'qldci2', \
+                                  inumin_Mode = 'Maxwell' , isol_Mode = '1', \
+                                  save_output = 'True')
+                except Exception:
+                    message = 'RF_LH qldci mode step failed'
+                    print(message)
+                    services.exception(message)
+                    raise
+            if(specs=='CUSTOM'):
+                for i in range(N_gen):
+                    toricMode = 'qldci'+str(i+1)
+                    if (i+1) == N_gen:
+                        save = True
+                    else:
+                        save = False
+                    try:
+                        services.call(rf_icComp, 'step', t, toric_Mode = toricMode, \
+                                      inumin_Mode = 'Maxwell', isol_Mode='1', \
+                                      save_output=save)
+                    except Exception:
+                        message = 'RF_LH qldci mode step failed'
+                        print(message)
+                        services.exception(message)
+                        raise
+                        
 
         # Iterate through the timeloop, or in this case iteration loop
         for t in tlist_str[1:len(timeloop)]:
-            print (' ')
             print('\nDriver: starting iteration ', t)
             services.update_time_stamp(t)
 
-        # call pre_step_logic
+            # call pre_step_logic
             services.stage_state()
             self.pre_step_logic(float(t))
             services.update_state()
-            print (' ')
 
-       # Call step for each component
-
-            print (' ')
-
+            # Call step for each component
             if 'EPA' in port_names:
                 self.component_call(services, 'EPA', epaComp, 'step', t)
 
-            try:
-                services.call(fpComp, 'step', t)
-            except Exception:
-                message = 'FP step failed'
-                print(message)
-                services.exception(message)
-                raise 
-
+            # Call powerscale iteration
+            icount = 0
+            running = True
+            if pwrscale_on:
+                while running:
+                    try:
+                        services.call(fpComp, 'step', t,rf_code='toric',pwrscale_on=pwrscale_on,icount=icount)
+                    except Exception:
+                        message = 'FP step failed'
+                        print(message)
+                        services.exception(message)
+                        raise
+                    services.stage_state() #get katest state w/ cql powers
+                    pwrscale_f = h5py.File('pwrscale.hdf5','r+')
+                    pwrtarget_dset = pwrscale_f['pwrtarget']
+                    pwrscale_dset = pwrscale_f['pwrscale']
+                    pwrscale_toric_dset = pwrscale_f['pfrac_toric']
+                    pwrscale_cql3d_dset = pwrscale_f['pfrac_cql3d']
+                    pwrscale_min_ratio = pwrscale_toric_dset[0]/pwrscale_cql3d_dset[0]
+                    pwrscale_bulk_ratio = pwrscale_toric_dset[1]/pwrscale_cql3d_dset[1]
+                    print('pwrscale_min_ratio', pwrscale_min_ratio)
+                    print('pwrscale_bulk_ratio', pwrscale_bulk_ratio)
+                    
+                    if ((pwrscale_min_ratio > 1.05)or(pwrscale_min_ratio<0.95)) or \
+                       ((pwrscale_bulk_ratio > 1.05)or(pwrscale_bulk_ratio<0.95)):
+                        pwrscale_dset[0] = pwrscale_min_ratio*pwrscale_dset[0]
+                        pwrscale_dset[1] = pwrscale_bulk_ratio*pwrscale_dset[1]
+                    else:
+                        running = False
+                    print('pwrscale iter: ', icount, ' pwrscale ', np.array(pwrscale_dset))
+                    print('toric_pfrac', np.array(pwrscale_toric_dset))
+                    print('cql3d_pfrac', np.array(pwrscale_cql3d_dset))
+                    pwrscale_f.close()
+                    services.update_state() #need to do a state update here
+                    icount = icount+1
+            else:
+                try:
+                    services.call(fpComp, 'step', t,rf_code='toric',pwrscale_on=pwrscale_on)
+                except Exception:
+                    message = 'FP step failed'
+                    print(message)
+                    services.exception(message)
+                    raise 
             try:
                 services.call(rf_icComp, 'step', t, toric_Mode = 'toric', \
-                inumin_Mode = 'nonMaxwell' , isol_Mode = '1')
+                inumin_Mode = 'nonMaxwell' , isol_Mode = '1', \
+                                  save_output = 'False',pwrscale_on=pwrscale_on)
             except Exception:
-                message = 'RF_LH toric mode step failed'
+                message = 'RF_IC toric mode step failed'
                 print(message)
                 services.exception(message)
                 raise 
 
-            try:
-                services.call(rf_icComp, 'step', t, toric_Mode = 'qldci', \
-                inumin_Mode = 'nonMaxwell' , isol_Mode = '1')
-            except Exception:
-                message = 'RF_LH qldci mode step failed'
-                print(message)
-                services.exception(message)
-                raise 
+            if(specs=='MIN'):
+                try:
+                    services.call(rf_icComp, 'step', t, toric_Mode = 'qldci', \
+                                  inumin_Mode = 'nonMaxwell' , isol_Mode = '1', \
+                                  save_output = 'True')
+                except Exception:
+                    message = 'RF_IC qldci mode step failed'
+                    print(message)
+                    services.exception(message)
+                    raise
 
+            if(specs=='MIN+'):
+                try:
+                    services.call(rf_icComp, 'step', t, toric_Mode = 'qldci1', \
+                                  inumin_Mode = 'nonMaxwell' , isol_Mode = '1', \
+                                  save_output = 'False')
+                except Exception:
+                    message = 'RF_IC qldci mode step failed'
+                    print(message)
+                    services.exception(message)
+                    raise
+                try:
+                    services.call(rf_icComp, 'step', t, toric_Mode = 'qldci2', \
+                                  inumin_Mode = 'nonMaxwell' , isol_Mode = '1', \
+                                  save_output = 'True')
+                except Exception:
+                    message = 'RF_IC qldci mode step failed'
+                    print(message)
+                    services.exception(message)
+                    raise
+
+            if(specs=='CUSTOM'):
+                for i in range(N_gen):
+                    toricMode = 'qldci'+str(i+1)
+                    if (i+1) == N_gen:
+                        save = True
+                    else:
+                        save = False
+                    try:
+                        services.call(rf_icComp, 'step', t, toric_Mode = toricMode, \
+                                      inumin_Mode = 'Maxwell', isol_Mode='1', \
+                                      save_output=save)
+                    except Exception:
+                        message = 'RF_LH qldci mode step failed'
+                        print(message)
+                        services.exception(message)
+                        raise
+            
             if 'MONITOR' in port_names:
                 self.component_call(services, 'MONITOR', monitorComp, 'step', t)
 
@@ -334,9 +464,6 @@ class toric_driver(Component):
         if 'EPA' in port_names:
             self.component_call(services, 'EPA', epaComp, 'finalize', t)
 
-        if 'DIEL' in port_names:
-            self.component_call(services, 'DIEL', dielComp, 'finalize', t)
-            
         if 'MONITOR' in port_names:
             self.component_call(services, 'MONITOR', monitorComp, 'finalize', t)
 
@@ -384,15 +511,6 @@ class toric_driver(Component):
 
         cur_state_file = self.services.get_config_param('CURRENT_STATE')
 
-      #  Copy data from next plasma state (if there is one) to current plasma state
-        try:
-            next_state_file = services.get_config_param('NEXT_STATE')
-            shutil.copyfile(next_state_file, cur_state_file)
-        except Exception as e:
-            pass
-
-      # Update time stamps
-
         ps = Dataset(cur_state_file, 'r+', format = 'NETCDF3_CLASSIC')
         t1 = ps.variables['t1'].getValue()
         ps.variables['t0'].assignValue(t1)
@@ -405,13 +523,6 @@ class toric_driver(Component):
             print('toric_driver pre_step_logic: power_ic = ', power_ic)
 
         ps.close()
-        
-    # Copy current plasma state to prior state if there is one
-        try:
-            prior_state_file = self.services.get_config_param('PRIOR_STATE')
-            shutil.copyfile(cur_state_file, prior_state_file)
-        except Exception as e:
-            pass       
         
         print('toric_driver pre_step_logic: timeStamp = ', timeStamp)
         
