@@ -423,6 +423,8 @@
       do i=1,isp
          toric_to_alla(i) = i
       enddo
+      atm = 0.0_rspec
+      azi = 0.0_rspec
       atm(1:isp) = 1.0_rspec*NINT(ps%m_ALLA(1:ps%nspec_tha)/ps_mp) 
       azi(1:isp) = 1.0_rspec*NINT(ps%q_ALLA(1:ps%nspec_tha)/ps_xe)
       
