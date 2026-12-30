@@ -2,7 +2,7 @@
 
 """
 Multi-frequency, config file programmable version: Batchelor (9/3/2018)
-Supports both RFMODE = EC and LH.  Launcher power and launcher aiming programming is only
+Supports both EC (port RF_EC) and LH (port RF_LH).  Launcher power and launcher aiming programming is only
 implemented for ECH, so far.
 
 """
@@ -136,6 +136,7 @@ from simple_file_editing_functions import get_lines, put_lines, edit_nml_file
 from get_IPS_config_parameters import get_global_param, get_component_param
 from launch_options import run_task
 from new_files import remove_old, require_new
+from rf_ports import own_wave
 
 
 class genray(Component):
@@ -327,7 +328,6 @@ class genray(Component):
         RESTART_FILES = get_component_param(self, services, 'RESTART_FILES')
         BIN_PATH = get_component_param(self, services, 'BIN_PATH')
         GENRAY_BIN = get_component_param(self, services, 'GENRAY_BIN')
-        RFMODE = get_component_param(self, services, 'RFMODE')
         ISOURCE_STRING = get_component_param(self, services, 'ISOURCE_STRING')
         GENRAYNML = get_component_param(self, services, 'GENRAYNML')
         ADJ_READ = get_component_param(self, services, 'ADJ_READ')
@@ -387,7 +387,7 @@ class genray(Component):
 
         prepare_input_bin = os.path.join(self.BIN_PATH, 'prepare_genray_input')
 
-        rfmode = self.RFMODE
+        rfmode = own_wave(self)
         isource_string = self.ISOURCE_STRING
         genraynml = self.GENRAYNML
         adj_read = self.ADJ_READ
@@ -562,7 +562,7 @@ class genray(Component):
             services.error('Error copying cur_eqdsk_file -> eqdsk')
             raise Exception('Error copying cur_eqdsk_file -> eqdsk')
 
-        rfmode = self.RFMODE
+        rfmode = own_wave(self)
         isource_string = self.ISOURCE_STRING
         genraynml = self.GENRAYNML
         adj_read = self.ADJ_READ

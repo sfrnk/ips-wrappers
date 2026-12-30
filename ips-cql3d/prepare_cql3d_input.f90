@@ -194,9 +194,9 @@
 
       select case (to_upper(trim(rf_code)))
       case ('TORIC', 'AORSA')
-         if (to_upper(trim(wave)) .eq. 'EC') call stop_run('WAVE = EC needs RF_CODE = GENRAY')
+         if (to_upper(trim(wave)) .eq. 'EC') call stop_run('WAVE = EC needs GENRAY')
          if (to_upper(trim(rf_code)) .eq. 'AORSA') then
-            if (to_upper(trim(wave)) .ne. 'IC') call stop_run('RF_CODE = AORSA is only for WAVE = IC')
+            if (to_upper(trim(wave)) .ne. 'IC') call stop_run('AORSA is only for WAVE = IC')
             write(*,*) 'WARNING: coefficients of AORSA are not tested'
          endif
          rdcmod = 'format1'
@@ -209,13 +209,13 @@
          rdc_netcdf = 'all'         ! <mnemonic>_rdc.<i>.nc, the archive of the coefficients
          pwrscale(:) = 1.0_rspec    ! CQL3D uses it if rdcscale(1) = 1
       case ('GENRAY')
-         if (to_upper(trim(wave)) .eq. 'IC') call stop_run('RF_CODE = GENRAY is only for WAVE = LH and EC')
+         if (to_upper(trim(wave)) .eq. 'IC') call stop_run('GENRAY is only for WAVE = LH and EC')
          urfmod = 'enabled'
          rffile(1) = 'genray.nc'
       case ('NONE')                 ! no RF, to get first distribution functions
          write(*,*) 'no RF diffusion'
       case default
-         call stop_run('RF_CODE = '//trim(rf_code)//' is unknown. Choices: TORIC, GENRAY, AORSA')
+         call stop_run('RF code '//trim(rf_code)//' is unknown. Choices: TORIC, GENRAY, AORSA')
       end select
       end subroutine set_rf_source
 

@@ -12,7 +12,7 @@ step which starts there and uses the diffusion coefficients of this RF run.
 
 Global parameters in the config file:
   WAVE       IC (default): RF code in port RF_IC. LH: port RF_LH. EC: port RF_EC
-  RF_CODE    TORIC (default), GENRAY, or AORSA (not tested)
+             The component in this port is the RF code: toric, genray, or aorsa (not tested)
   PWRSCALE   TRUE: in each step CQL3D is repeated with other factors for the diffusion coefficients, until each
              ion species absorbs the same power as in the RF code (5%, at most MAX_TRIES times). Only for IC
   [TIME_LOOP]   only NSTEP counts, the number of iterations in this run. After a restart these are further
@@ -27,6 +27,7 @@ import os
 from ipsframework import Component
 from netCDF4 import Dataset
 
+import rf_ports
 import run_files
 from get_IPS_config_parameters import get_param
 
@@ -54,21 +55,17 @@ class rf_cql3d_driver(Component):
         services.stage_input_files(self.INPUT_FILES)
 
         wave = get_param(self, 'WAVE', 'IC').upper()
-        self.rf_code = get_param(self, 'RF_CODE', 'TORIC').upper()
-        rf_port = {'IC': 'RF_IC', 'LH': 'RF_LH', 'EC': 'RF_EC'}.get(wave)
-        if rf_port is None:
-            raise Exception('WAVE = %s is not implemented. Choices: IC, LH, EC' % wave)
-        if self.rf_code not in ('TORIC', 'GENRAY', 'AORSA'):
-            raise Exception('RF_CODE = %s is unknown. Choices: TORIC, GENRAY, AORSA' % self.rf_code)
+        rf_port = rf_ports.rf_port(self, wave)
+        self.rf_code = rf_ports.rf_code(self, wave)
+        print('RF code for WAVE = %s: %s' % (wave, self.rf_code))
         scale_power = get_param(self, 'PWRSCALE', False, bool)
         if scale_power and (wave != 'IC' or self.rf_code != 'TORIC'):
-            raise Exception('PWRSCALE is only for WAVE = IC and RF_CODE = TORIC')
+            raise Exception('PWRSCALE is only for WAVE = IC with TORIC')
 
         # Components. INIT and DRIVER are already there
         names = [n for n in services.get_config_param('PORTS')['NAMES'].split() if n != 'DRIVER']
-        for name in (rf_port, 'FP'):
-            if name not in names:
-                raise Exception('Port %s is missing in the config file' % name)
+        if 'FP' not in names:
+            raise Exception('Port FP is missing in the config file')
         self.ports = {name: services.get_port(name) for name in names}
         physics = [name for name in names if name != 'INIT']
 

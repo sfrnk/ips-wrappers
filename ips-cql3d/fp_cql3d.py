@@ -6,8 +6,8 @@ Each step continues from the distribution functions of the step before. CQL3D st
 each step, the driver adds up the time.
 
 Global parameters in the config file:
-  WAVE           IC (default), LH, EC, or HHFW (not implemented, stops)
-  RF_CODE        TORIC (default), GENRAY, or AORSA (not tested): where the RF diffusion comes from
+  WAVE           IC (default), LH, EC, or HHFW (not implemented, stops). The RF diffusion comes from the
+                 component in port RF_IC, RF_LH or RF_EC: toric, genray, or aorsa (not tested)
   SPECS          E, MIN, MIN+, MIN++ or CUSTOM, see common/evolved_species.f90. LH and EC: E
   CUSTOM_SPECS   names of species in the plasma state, for example  He3 T
   ENORM          keV, largest energy of the velocity mesh
@@ -33,6 +33,7 @@ import shutil
 from ipsframework import Component
 from netCDF4 import Dataset
 
+import rf_ports
 import run_files
 from cqlinput import convert_cqlinput, cql3d_output_file
 from fortran_programs import run_program, write_namelist
@@ -58,6 +59,7 @@ class cql3d(Component):
         run_files.check_state_files(self, ['du0u0_input*', get_param(self, 'CURRENT_CQL', 'cql3d.nc')])
         for name in ('NPROC', 'BIN_PATH', 'CQL3D_BIN', 'CQL3D_NML', 'INPUT_FILES', 'OUTPUT_FILES', 'RESTART_FILES'):
             get_param(self, name)
+        rf_ports.rf_code(self, get_param(self, 'WAVE', 'IC').upper())       # stops if there is none
 
     def restart(self, timeStamp=0):
         print('\ncql3d.restart() called')
@@ -94,7 +96,7 @@ class cql3d(Component):
         state = get_param(self, 'CURRENT_STATE')
         cql_file = get_param(self, 'CURRENT_CQL', 'cql3d.nc')
         wave = get_param(self, 'WAVE', 'IC').upper()
-        rf_code = get_param(self, 'RF_CODE', 'TORIC').upper()
+        rf_code = rf_ports.rf_code(self, wave) if with_rf else 'NONE'
         species = {'specs': get_param(self, 'SPECS', 'MIN' if wave == 'IC' else 'E'),
                    'custom_specs': get_param(self, 'CUSTOM_SPECS', None)}
 
@@ -108,7 +110,7 @@ class cql3d(Component):
         print('start: ', self.start or 'Maxwellian')
 
         # Source of the RF diffusion
-        if with_rf and rf_code == 'GENRAY':
+        if rf_code == 'GENRAY':
             rays = get_param(self, 'CURRENT_DQL', 'genray.nc')
             if rays != 'genray.nc':
                 shutil.copyfile(rays, 'genray.nc')
@@ -117,7 +119,7 @@ class cql3d(Component):
         write_namelist('cql3d_prepare.nml', 'cql3d_prepare_nml', {
             'cur_state_file': state,
             'wave': wave,
-            'rf_code': rf_code if with_rf else 'NONE',
+            'rf_code': rf_code,
             **species,
             'restart': 'enabled' if self.start else 'disabled',
             'nsteps': get_param(self, 'NSTEPS_STR', None, int),
@@ -132,7 +134,7 @@ class cql3d(Component):
         shutil.copyfile('cqlinput_new', 'cqlinput')
         convert_cqlinput(self)
         coefficients = []
-        if with_rf and rf_code != 'GENRAY':
+        if rf_code in ('TORIC', 'AORSA'):
             with open('evolved_species.dat') as f:       # name, index in TORIC, harmonic, coefficient file
                 coefficients = [line.split()[3] for line in f]
             for name in coefficients:
@@ -141,7 +143,7 @@ class cql3d(Component):
         # CQL3D
         output = cql3d_output_file('cqlinput')
         archive = ['%s_rdc.%d.nc' % (os.path.splitext(output)[0], k + 1) for k in range(len(coefficients))]
-        rays_out = os.path.splitext(output)[0] + '_krf*.nc'       # RF_CODE = GENRAY: the rays with the power in CQL3D
+        rays_out = os.path.splitext(output)[0] + '_krf*.nc'       # GENRAY: the rays with the power in CQL3D
         remove_old([output] + archive + glob.glob(rays_out))
         run_task(self, self.NPROC, self.CQL3D_BIN, 'log.cql3d', timeout=get_param(self, 'CQL3D_TIME_LIMIT', -1, float))
         require_new([output] + archive, 'CQL3D')

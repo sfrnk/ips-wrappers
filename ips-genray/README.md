@@ -2,7 +2,7 @@
 # New: rf_genray.py
 
 Multi-frequency, config file programmable version: Batchelor (9/3/2018)
-Supports both RFMODE = EC and LH.  Launcher power and launcher aiming programming is only 
+Supports both EC (port RF_EC) and LH (port RF_LH).  Launcher power and launcher aiming programming is only 
 implemented for ECH, so far.
 
 
