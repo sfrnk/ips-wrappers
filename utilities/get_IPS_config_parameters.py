@@ -48,3 +48,23 @@ def get_component_param(self, services, param_name, optional=False, verbose = Tr
 	
 	return value
 
+
+REQUIRED = object()
+
+
+def get_param(component, name, default=REQUIRED, kind=str):
+    """A parameter from the config section of the component or, if it is not there, from the global part of
+    the config file. kind converts it: int, float, or bool for TRUE and FALSE"""
+    value = getattr(component, name, None)
+    if value is None:
+        try:
+            value = component.services.get_config_param(name, silent=True)
+        except Exception:
+            if default is REQUIRED:
+                raise Exception('Parameter %s is missing in the config file' % name)
+            return default
+    if isinstance(value, list):          # the framework makes a list of a value with commas
+        value = ' '.join(value)
+    if kind is bool:
+        return str(value).strip().lower() in ('true', '1', 'yes', 'y')
+    return kind(value.strip() if isinstance(value, str) else value)

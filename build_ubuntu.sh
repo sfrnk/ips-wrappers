@@ -6,7 +6,7 @@ cd "$( dirname "${BASH_SOURCE[0]}" )" || exit 1
 export IPS_MAKE_CONFIG=$PWD/config/Makefile.config.ubuntu
 [ "$1" = clean ] && { clean=1; shift; }
 [ $# -gt 0 ] || set -- initializers/generic_ps_init initializers/gacode ips-model-epa ips-model-rf ips-genray \
-    ips-cql3d toric_cql3d_iterate/ips-toric toric_cql3d_iterate/ips-cql3d torlh_cql3d_iterate
+    ips-toric ips-cql3d
 status=0
 for d in "$@"; do
     log=$PWD/$d/make.log
