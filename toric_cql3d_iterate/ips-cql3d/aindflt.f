@@ -302,6 +302,9 @@ c      pi=3.141592653589793d0
       !(Initial purpose - coupling with NIMROD. 
       ! Can be extended to coupling with other codes.)
       read_data="disabled" !Other possible values: 'nimrod', for now.
+      rdc_netcdf="disabled"
+      pltrdc="disabled"
+      outorb="Not-detailed"
       ! Set default names for data files. They are declared as
       !character*128, dimension(101) :: read_data_filenames !list of files
       ! Max number of files is 101, for now. 
