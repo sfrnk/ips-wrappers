@@ -64,3 +64,15 @@ target/
 
 # Fortran build files
 make-result
+# Programs built with build_ubuntu.sh
+initializers/gacode/gacode_init
+ips-model-rf/zero_RF_LH_power
+toric_cql3d_iterate/ips-cql3d/prepare_cql3d_input
+toric_cql3d_iterate/ips-cql3d/process_cql3d_output
+toric_cql3d_iterate/ips-toric/.depend
+toric_cql3d_iterate/ips-toric/prepare_abj_input
+toric_cql3d_iterate/ips-toric/prepare_toric_input
+toric_cql3d_iterate/ips-toric/process_toric_output
+torlh_cql3d_iterate/.depend
+torlh_cql3d_iterate/do_torlh_init_abr
+torlh_cql3d_iterate/prepare_torlh_input_abr

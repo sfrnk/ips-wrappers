@@ -1,7 +1,8 @@
 VPATH = $(PWD)
 OBJDIR= .
+F90_SOURCE_FORM = -ffixed-form
 
-include Makefile.config.perlmutter
+include $(or $(IPS_MAKE_CONFIG),Makefile.config.perlmutter)
 
 F90_SRC = $(shell ls *.f90)
 F_SRC = $(shell ls *.f)

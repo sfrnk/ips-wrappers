@@ -1,7 +1,8 @@
 VPATH = $(PWD)
 OBJDIR= .
+F90_SOURCE_FORM = -ffixed-form
 
-include Makefile.include
+include $(or $(IPS_MAKE_CONFIG),Makefile.include)
 
 F90_SRC = $(shell ls *.f90)
 F_SRC = $(shell ls *.f)

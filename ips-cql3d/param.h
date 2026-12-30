@@ -69,7 +69,7 @@ ccc      parameter(mxa=3)     YuP-101216: Not used anymore
 ccc      parameter(jxa=300)   YuP-101216: Not used anymore
 ccc      parameter(iya=160)   YuP-101216: Not used anymore
 ccc      parameter(noncha=2000) YuP-101221: Not used anymore
-      parameter(nbctimea=101)
+      parameter(nbctimea=201)
       parameter(ndtr1a=10)
       parameter(nplota=10)
       parameter(nsavea=10)   !Max number of distn time steps saves
@@ -152,7 +152,7 @@ c     lrorsa should be equal to max of lrza and lsa
       
       parameter(nena=60,nva=100)
       parameter(ntrmdera=4)
-      parameter(njenea=256)
+      parameter(njenea=290)
 
 c*******************************************************************
 c     BEGIN parameters for the NON-CIRCULAR CROSS SECTION (eq..)

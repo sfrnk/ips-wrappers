@@ -1,7 +1,7 @@
 VPATH = $(PWD)
 OBJDIR= .
 
-include Makefile.include
+include $(or $(IPS_MAKE_CONFIG),Makefile.include)
 
 F90_SRC = $(shell ls *.f90)
 
@@ -31,6 +31,8 @@ do_torlh_init_abr.o: toric_utils_mod.o
 
 do_torlh_init_abr: do_torlh_init_abr.o toric_utils_mod.o torlh_namelists.h
 	$(F90) -g -o $@ $@.o toric_utils_mod.o $(LIBS)
+
+do_torlh_init_abr.o prepare_torlh_input_abr.o: torlh_namelists.h
 
 prepare_torlh_input_abr: prepare_torlh_input_abr.o
 	$(F90) -o $@ $@.o $(LIBS)

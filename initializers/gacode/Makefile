@@ -1,7 +1,7 @@
 VPATH = $(PWD)
 OBJDIR= .
 
-include Makefile.config.perlmutter
+include $(or $(IPS_MAKE_CONFIG),Makefile.config.perlmutter)
 
 F90_SRC = $(wildcard *.f90)
 OBJS = $(F90_SRC:%.f90=%.o)

@@ -1,0 +1,39 @@
+# Build settings for Ubuntu/WSL: gfortran, and the libraries built by build_plasma_state.sh
+#
+# Used by the component makefiles instead of their own NERSC settings when IPS_MAKE_CONFIG points to this file:
+#    export IPS_MAKE_CONFIG=<ips-wrappers>/config/Makefile.config.ubuntu        (env.ips.ubuntu does this)
+#
+# A makefile whose .f90 files are in fixed form sets  F90_SOURCE_FORM = -ffixed-form
+
+# ezcdf, pspline, ufiles and plasma_state are next to ips-wrappers
+IPS_LIBS := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
+GCC_VERSION := $(shell gcc -dumpversion | cut -f1 -d.)
+PLASMA_STATE_BUILD = $(IPS_LIBS)/plasma_state/builds/gcc/$(GCC_VERSION)
+
+F90 = mpifort.openmpi
+F77 = $(F90)
+F90FLAGS = -g -O1 -fbacktrace -fbounds-check -fdollar-ok -ffixed-line-length-132 -ffree-line-length-none -fallow-argument-mismatch -fallow-invalid-boz -fno-align-commons
+F90_MOD_INCLUDE_PREFIX = -I
+F90_INCLUDE_PREFIX = -I
+F90FLAGS += -I$(PLASMA_STATE_BUILD)/mod -I$(IPS_LIBS)/pspline/build/include -I$(IPS_LIBS)/ezcdf/builds/mod
+
+MAKEDEPF90 = $(firstword $(wildcard /usr/bin/makedepf90 $(IPS_LIBS)/builds/sysdeps/usr/bin/makedepf90))
+INSTALL = /usr/bin/install
+
+NETCDFHOME = /usr
+NETCDFLIB = $(shell /usr/bin/nf-config --flibs)
+LAPACKLIB = -L/usr/lib/x86_64-linux-gnu -lopenblas
+
+# Names since plasma_state 4: comput, portlib, smlib and r8bloat are ps_comput, ps_portlib, ps_smlib and ps_bloat;
+# fluxav, vaxonly and lsode are part of these
+PLASMA_STATE_LIB = -L$(PLASMA_STATE_BUILD)/lib -lplasma_state -lps_xplasma2 -lplasma_state_kernel -lxplasma2 \
+                   -lnscrunch -lps_bloat -lps_smlib -lps_comput -lps_portlib
+NTCCLIB = -L$(IPS_LIBS)/pspline/build/lib -lpspline -L$(IPS_LIBS)/ezcdf/builds/lib -lezcdf \
+          -L$(IPS_LIBS)/ufiles/builds/gcc/$(GCC_VERSION)/lib -lufport
+LIBS = $(PLASMA_STATE_LIB) $(NTCCLIB) $(NETCDFLIB) $(LAPACKLIB)
+
+$(OBJDIR)/%.o : %.f90
+	$(F90) $(F90FLAGS) $(F90_SOURCE_FORM) $(F90_MOD_INCLUDE) -c $< -o $@
+
+$(OBJDIR)/%.o : %.f
+	$(F90) $(F90FLAGS) $(F90_MOD_INCLUDE) -c $< -o $@

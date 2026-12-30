@@ -1,7 +1,7 @@
 VPATH = $(PWD)
 OBJDIR= .
 
-include Makefile.config.perlmutter
+include $(or $(IPS_MAKE_CONFIG),Makefile.config.perlmutter)
 
 F90_SRC = $(shell ls *.f90)
 
@@ -27,8 +27,13 @@ all: .depend
 toric_utils_mod.o:
 	$(F90) -c toric_utils_mod.f90
 
-prepare_toric_input: prepare_toric_input.o
-	$(F90) -o $@ $@.o $(LIBS)
+strings.o: ../strings.f90
+	$(F90) $(F90FLAGS) -c $< -o $@
+
+prepare_toric_input.o: strings.o
+
+prepare_toric_input: prepare_toric_input.o strings.o
+	$(F90) -o $@ $^ $(LIBS)
 
 process_toric_output: process_toric_output.o
 	$(F90) -o $@ $@.o $(LIBS)
@@ -40,7 +45,7 @@ install:
 	$(INSTALL) $(EXECUTABLES) $(SCRIPTS) $(IPS_ROOT)/bin
 
 clean:
-	$(RM) $(OBJS) *.a *.mod $(TARGETS) make-result
+	$(RM) $(OBJS) strings.o *.a *.mod $(TARGETS) make-result
 
 distclean:
 	$(MAKE) clean

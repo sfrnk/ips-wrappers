@@ -1,7 +1,8 @@
 VPATH = $(PWD)
 OBJDIR= .
+F90_SOURCE_FORM = -ffixed-form
 
-include Makefile.config.perlmutter
+include $(or $(IPS_MAKE_CONFIG),Makefile.config.perlmutter)
 
 F90_SRC = $(shell ls *.f90)
 F_SRC = $(shell ls *.f)
@@ -24,8 +25,12 @@ all: .depend
         fi;\
 	done;
 
+strings.o: ../strings.f90
+	$(F90) $(F90FLAGS) -ffree-form -c $< -o $@
+
+prepare_cql3d_input.o: strings.o
+
 prepare_cql3d_input: strings.o prepare_cql3d_input.o aindflt.o  aindfpa.o  eqindflt.o  frinitl.o urfindfl.o  zcunix.o
-	$(F90) -c strings.f90
 	$(F90) -o $@ $^ $(LIBS)
 
 process_cql3d_output: process_cql3d_output.o
@@ -35,7 +40,7 @@ install:
 	$(INSTALL) $(EXECUTABLES) $(SCRIPTS) $(IPS_ROOT)/bin
 
 clean:
-	$(RM) $(OBJS) *.a *.mod $(TARGETS)
+	$(RM) $(OBJS) strings.o *.a *.mod $(TARGETS)
 
 distclean: clean 
 	$(RM) .depend
