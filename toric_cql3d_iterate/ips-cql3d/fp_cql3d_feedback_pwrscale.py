@@ -13,7 +13,10 @@ import scipy.io as spio
 import numpy as np
 from  ipsframework import Component
 from netCDF4 import *
-from simple_file_editing_functions import put_lines, get_lines, lines_to_variable_dict
+from simple_file_editing_functions import put_lines
+from launch_options import run_task
+from new_files import remove_old, require_new
+from cqlinput import convert_cqlinput, cql3d_output_file as output_file_name
 
 class cql3d(Component):
     def __init__(self, services, config):
@@ -50,7 +53,6 @@ class cql3d(Component):
         # later
         try:
             NPROC = self.NPROC
-            NPPN = self.NPPN
             BIN_PATH = self.BIN_PATH
             INPUT_FILES = self.INPUT_FILES
             OUTPUT_FILES = self.OUTPUT_FILES
@@ -208,7 +210,6 @@ class cql3d(Component):
         # Get 
         prepare_input_bin = os.path.join(self.BIN_PATH, 'prepare_cql3d_input')
         process_output_bin  = os.path.join(self.BIN_PATH, 'process_cql3d_output')
-        cql3d_bin = os.path.join(self.BIN_PATH, 'cql3d')
 
         # Copy current eqdsk file to generic name -> eqdsk. eqover fixes very niche cql3d bugs sometimes
         arg_eqover = self.try_get_config_param(services,'EQ_OVERRIDE', optional=True, default='n')
@@ -307,25 +308,15 @@ class cql3d(Component):
             raise Exception('Error executing cql3d prepare_input')
         
         shutil.copyfile('cqlinput_new', 'cqlinput')
+        convert_cqlinput(self)
 
         #Actually run CQL3D
         print('fp_cql3d: launching cql3d')
-        cwd = services.get_working_dir()
-        cpp_cql = int(2 * int(128/int(self.NPPN)))      
-        task_id = services.launch_task(self.NPROC, cwd, self.CQL3D_BIN, whole_nodes=True, \
-                                         task_cpp = cpp_cql, task_ppn=self.NPPN, logfile='log.cql3d')
-        retcode = services.wait_task(task_id, timeout=600.0,delay=15.0)
-        if (retcode != 0):
-           print('Error executing command: ', cql3d_bin)
-           services.error('Error executing cql3d')
-           raise
-
-        #get the name of the cql3d output file
-        lines = get_lines('cqlinput')
-        
-        cql3d_output_file_tmp = lines_to_variable_dict(lines)['MNEMONIC'].replace(',','').replace("'","")
-        cql3d_output_file_tmp = cql3d_output_file_tmp.rstrip()
-        cql3d_output_file = cql3d_output_file_tmp + ".nc"
+        cql3d_output_file = output_file_name('cqlinput')
+        remove_old([cql3d_output_file])
+        time_limit = float(getattr(self, 'CQL3D_TIME_LIMIT', 600.0)) #(s)
+        run_task(self, self.NPROC, self.CQL3D_BIN, 'log.cql3d', timeout=time_limit)
+        require_new([cql3d_output_file], 'CQL3D')
 
         #if power rescaling read rf powers from cql3d file and save
         #fraction of power to pwrscale hdf5 file
@@ -373,13 +364,14 @@ class cql3d(Component):
             services.error('Error executing cql3d process_output')
             raise Exception('Error executing cql3d process_output')
 
-        # Update plasma state files in plasma_state work directory
-        # This way it can be used concurrently without overwriting other plasma state files.
+        # Update the state files: the powers of CQL3D, which process_cql3d_output wrote to the state, and
+        # the distribution function. The state was staged at the start of this step, so this must not run
+        # at the same time as another component that changes the state.
         print('CURRENT_CQL = ', cur_cql_file)
-        shutil.copyfile(cql3d_output_file,cur_cql_file)
+        if cql3d_output_file != cur_cql_file:
+            shutil.copyfile(cql3d_output_file,cur_cql_file)
         try:
-           if cur_cql_file != None:
-             services.update_state([cur_cql_file])
+             services.update_state([cur_state_file, cur_cql_file])
         except Exception:
              logMsg = 'Error in call to update_state()'
              self.services.exception(logMsg)

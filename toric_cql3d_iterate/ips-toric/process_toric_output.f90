@@ -34,7 +34,7 @@ program process_toric_output
   
   !namelist vars
   character (len =swim_string_length) :: cur_state_file = "ips-state.nc"
-  CHARACTER(len=16) :: toric_output_file = "fort.9"
+  CHARACTER(len=16) :: toric_output_file = "toric_sol.cdf"
 
   !namelist
   namelist /toric_process_nml/ &

@@ -48,7 +48,7 @@
       character (len =swim_string_length) :: cur_state_file = "ips-state.nc"
       CHARACTER(len=16) :: cql3d_specs='MIN+'
       CHARACTER(len=16) :: cql3d_mode='IC'
-      CHARACTER(len=16) :: cql3d_output_file='cql3d.nc'
+      CHARACTER(len=swim_string_length) :: cql3d_output_file='cql3d.nc'
       
       ! ---Begin Program Logic----------
       
@@ -258,6 +258,10 @@
          WRITE(*,*) 'pwrrf_ic: ', SUM(ps%picrf_abs)
          WRITE(*,*) 'pmini:    ', SUM(ps%pmini)
          WRITE(*,*) 'pmine:    ', SUM(ps%pmine)
+
+         deallocate(picrf_tmp)
+         deallocate(pmine_tmp)
+         deallocate(pmini_tmp)
      
       endif
 
@@ -265,9 +269,6 @@
 
       CALL ps_store_plasma_state(ierr)
 
-      deallocate(picrf_tmp)
-      deallocate(pmine_tmp)
-      deallocate(pmini_tmp)
       deallocate (rya)
       deallocate (darea)
       deallocate (dvol)

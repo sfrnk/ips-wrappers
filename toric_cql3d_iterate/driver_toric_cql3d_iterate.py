@@ -240,7 +240,7 @@ class toric_driver(Component):
 # ------------------------------------------------------------------------------
 
 
-        print('Zeroth step - Run toric only in toric mode and qldci mode for Maxwellian')
+        print('Zeroth step - Run toric only, for Maxwellian species')
         if sim_mode == 'NORMAL' :   # i.e. not RESTART do Maxwellian runs
             t = tlist_str[0]
             print (' ')
@@ -250,60 +250,12 @@ class toric_driver(Component):
             try:
                 services.call(rf_icComp, 'step', t, toric_Mode = 'toric', \
                               inumin_Mode = 'Maxwell' , isol_Mode = '1', \
-                              save_output = 'False', pwrscale_on=pwrscale_on)
+                              save_output = 'True', pwrscale_on=pwrscale_on)
             except Exception:
                 message = 'RF_IC toric mode step failed'
                 print(message)
                 services.exception(message)
-                raise 
-   
-            if(specs=='MIN'):
-                try:
-                    services.call(rf_icComp, 'step', t, toric_Mode = 'qldci', \
-                                  inumin_Mode = 'Maxwell' , isol_Mode = '1', \
-                                  save_output = 'True')
-                except Exception:
-                    message = 'RF_IC qldci mode step failed'
-                    print(message)
-                    services.exception(message)
-                    raise
-
-            if(specs=='MIN+'):
-                try:
-                    services.call(rf_icComp, 'step', t, toric_Mode = 'qldci1', \
-                                  inumin_Mode = 'Maxwell' , isol_Mode = '1', \
-                                  save_output = 'False')
-                except Exception:
-                    message = 'RF_IC qldci mode step failed'
-                    print(message)
-                    services.exception(message)
-                    raise
-                try:
-                    services.call(rf_icComp, 'step', t, toric_Mode = 'qldci2', \
-                                  inumin_Mode = 'Maxwell' , isol_Mode = '1', \
-                                  save_output = 'True')
-                except Exception:
-                    message = 'RF_LH qldci mode step failed'
-                    print(message)
-                    services.exception(message)
-                    raise
-            if(specs=='CUSTOM'):
-                for i in range(N_gen):
-                    toricMode = 'qldci'+str(i+1)
-                    if (i+1) == N_gen:
-                        save = True
-                    else:
-                        save = False
-                    try:
-                        services.call(rf_icComp, 'step', t, toric_Mode = toricMode, \
-                                      inumin_Mode = 'Maxwell', isol_Mode='1', \
-                                      save_output=save)
-                    except Exception:
-                        message = 'RF_LH qldci mode step failed'
-                        print(message)
-                        services.exception(message)
-                        raise
-                        
+                raise
 
         # Iterate through the timeloop, or in this case iteration loop
         for t in tlist_str[1:len(timeloop)]:
@@ -365,61 +317,13 @@ class toric_driver(Component):
             try:
                 services.call(rf_icComp, 'step', t, toric_Mode = 'toric', \
                 inumin_Mode = 'nonMaxwell' , isol_Mode = '1', \
-                                  save_output = 'False',pwrscale_on=pwrscale_on)
+                                  save_output = 'True',pwrscale_on=pwrscale_on)
             except Exception:
                 message = 'RF_IC toric mode step failed'
                 print(message)
                 services.exception(message)
                 raise 
 
-            if(specs=='MIN'):
-                try:
-                    services.call(rf_icComp, 'step', t, toric_Mode = 'qldci', \
-                                  inumin_Mode = 'nonMaxwell' , isol_Mode = '1', \
-                                  save_output = 'True')
-                except Exception:
-                    message = 'RF_IC qldci mode step failed'
-                    print(message)
-                    services.exception(message)
-                    raise
-
-            if(specs=='MIN+'):
-                try:
-                    services.call(rf_icComp, 'step', t, toric_Mode = 'qldci1', \
-                                  inumin_Mode = 'nonMaxwell' , isol_Mode = '1', \
-                                  save_output = 'False')
-                except Exception:
-                    message = 'RF_IC qldci mode step failed'
-                    print(message)
-                    services.exception(message)
-                    raise
-                try:
-                    services.call(rf_icComp, 'step', t, toric_Mode = 'qldci2', \
-                                  inumin_Mode = 'nonMaxwell' , isol_Mode = '1', \
-                                  save_output = 'True')
-                except Exception:
-                    message = 'RF_IC qldci mode step failed'
-                    print(message)
-                    services.exception(message)
-                    raise
-
-            if(specs=='CUSTOM'):
-                for i in range(N_gen):
-                    toricMode = 'qldci'+str(i+1)
-                    if (i+1) == N_gen:
-                        save = True
-                    else:
-                        save = False
-                    try:
-                        services.call(rf_icComp, 'step', t, toric_Mode = toricMode, \
-                                      inumin_Mode = 'Maxwell', isol_Mode='1', \
-                                      save_output=save)
-                    except Exception:
-                        message = 'RF_LH qldci mode step failed'
-                        print(message)
-                        services.exception(message)
-                        raise
-            
             if 'MONITOR' in port_names:
                 self.component_call(services, 'MONITOR', monitorComp, 'step', t)
 

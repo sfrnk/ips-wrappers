@@ -307,7 +307,7 @@
          kspeci(2,nmax+1) = 'maxwell'
          fmass(nmax+1)    = me*1.d+3
          bnumb(nmax+1)    = -1.d0
-         call ps_rho_rezone(rho_bdy_rezon, ps%id_ns(0), enein(1:nj,nmax),
+         call ps_rho_rezone(rho_bdy_rezon, ps%id_ns(0), enein(1:nj,nmax+1),
      +                         ierr, zonesmoo=.TRUE.)
          
          !skip fusion ash and minority species (very small correction in most cases)

@@ -8,6 +8,7 @@
       use swim_global_data_mod, only : &
             & rspec, ispec, &                ! int: kind specification for real and integer
             & swim_error                     ! error routine
+      use strings, only : to_upper
 
       implicit none
 
@@ -20,8 +21,13 @@
 
       !program variables
       !---------------------------------------------------------------
-      integer :: ierr, i, isp, iwarn, irho, minspec, pairspec, toric_to_alla(8) ! PTB
+      integer :: ierr, i, j, isp, iwarn, irho, minspec, pairspec, toric_to_alla(8) ! PTB
       logical :: lex
+
+      !custom species list
+      integer :: ncustom, indxmin, indxe, isp_min, ips_fus
+      character(16) :: rfmistr, fusnstr
+      character(32) :: state_var
 
       !other variables for output of profiles
       integer :: nprodt, nproeq, kdiff_idens=1, kdiff_itemp=1
@@ -48,6 +54,7 @@
       !program namelist variables
       !----------------------------------------------------------------
       character(len =swim_string_length) :: cur_state_file, cur_geq_file
+      character(len =swim_string_length) :: cur_cql_file = 'cql3d.nc'
       character(10):: arg_toric_Mode = 'toric'
       character(10):: arg_inumin_Mode = 'Maxwell'
       real(rspec):: arg_enorm = 0.0_rspec
@@ -64,7 +71,7 @@
       !program namelist block
       !----------------------------------------------------------------
       namelist /toric_prepare_nml/ &
-           cur_state_file, cur_geq_file, &
+           cur_state_file, cur_geq_file, cur_cql_file, &
            arg_toric_mode, arg_inumin_mode, &
            arg_enorm, arg_specs, spec_list, arg_src_indx, &
            arg_nphi_indx, arg_nfpsurf, arg_fplo, arg_fphi, &
@@ -80,23 +87,20 @@
       !----------------------------------------------------------------
       !defaulted variables, these do not need to be changed
       !in most situations
-      integer :: nvrb=3       ! Number of dimensions
       integer :: nptvac=-1    ! Number of points in vacuum
       integer :: mxmvac=15    ! Number of poloidal modes in vacuum
       integer :: iflr=1       ! flr effects
       integer :: ibpol=1      ! poloidal field on
       integer :: iqtor=1      ! toroidal magnetic broadening in Z functions
       integer :: icoll=0      ! No collisions
-      integer :: imdedg=2     ! JPW pollution scheme for vacuum layer modelling
       integer :: iezvac=1     ! Ez suppressed in vacuum
       integer :: ibweld=1     ! eld damping of ibw's on
       integer :: icosig=0     ! extra damping for IBW when (kperp rho_i)^2>2
       integer :: iregax=1     ! turn on regularization at the magnetic axis
       integer :: isol=1       ! to solve or not to solve
-      integer :: mastch=2     ! solver choice (=2 uses the new 3D parallel solver)
-      integer :: lenwrd=8     !
+      integer :: mastch=1     ! solver choice (=1 for one machine, =0 or 2 for several nodes)
+      integer :: iqld=1       ! quasilinear diffusion coefficients in the same run as the solution
       integer :: iout=0       ! 
-      integer :: idlout=1     !
       integer :: io_ncdf=1    !
       integer :: iwdisk=1     ! output results for plotting in file
       integer :: IPLTHT=0     !
@@ -108,7 +112,7 @@
       real(rspec) :: dnures=1.0_rspec !width of layer for iclres (cm)
       real(rspec) :: tnures=1.0_rspec !strength of layer for iclres (A.U.)
       
-      logical :: use_incore=.true. !solve matrix in RAM no saving to disk
+      logical :: single_factors=.false. !matrix factors in single precision, needs half of the memory
       logical :: timing_on =.true. !internal time profiling
       
       !free variables, user must set in input deck or some set automagically by IPS
@@ -123,10 +127,10 @@
       integer, dimension(:) :: &
            inumin(nspmx) = 0
 
-      character(80) :: scratchpath="~/pscratch/tmp/"
+      character(80) :: scratchpath="./"
       
       
-      !/qldciinp/ namelist variables
+      !/qldinp/ namelist variables
       !----------------------------------------------------------------
       !defaulted variables
       integer :: subsmth=0 !Subgrid smoothing
@@ -141,7 +145,10 @@
       
       !free variables
       INTEGER :: &
-           num_runs, npsi_qld, ispec_Dql, iH_Dql
+           num_runs, npsi_qld
+
+      !lists of species and harmonics, one file of coefficients for each entry
+      INTEGER, dimension(nspmx) :: ispec_dql=-1, ih_dql=-1
 
       real(rspec) :: &
            d_u, rho_min, rho_max, enorm, deltapsi, pwtot
@@ -149,11 +156,15 @@
       real(rspec), dimension(:) :: &
            pw_nphi(max_runs) = 0.0
       
-      character(80) :: &
+      character(80), dimension(nspmx) :: &
            ascii_name = ''
 
       character(80), dimension(:) :: &
            files_toric(max_runs) = ''
+
+      !/nonmaxinp/ namelist variables
+      !----------------------------------------------------------------
+      character(255) :: cql3d_file = 'cql3d.nc' !distributions of the species with inumin=1
       
       !/equidata/ namelist variables
       !----------------------------------------------------------------
@@ -219,20 +230,23 @@
            toricmode
 
       namelist /toricainp/ &
-           nvrb,   nmod,   ntt,    nelm,   nptvac, mxmvac, &
+           nmod,   ntt,    nelm,   nptvac, mxmvac, &
            freqcy, nphi,   nant,   antlen, antlc,  theant, antphipos, &
            iflr,   ibpol,  iqtor,  icoll,  enhcol, &
-           imdedg, iezvac, ibweld, icosig, iregax, &
-           isol,   mastch, lenwrd, iout,   idlout, io_ncdf, &
+           iezvac, ibweld, icosig, iregax, &
+           isol,   mastch, iout,   io_ncdf, iqld, &
            iwdisk, ipltht, zeff,   iclres, dnures, tnures, &
-           timing_on, scratchpath, bscale, use_incore, pcblock, &
+           timing_on, scratchpath, bscale, single_factors, pcblock, &
            inumin
 
-      namelist /qldciinp/ &
+      namelist /qldinp/ &
            num_runs, path, files_toric, npsi_qld, d_u, &
            rho_min, rho_max, enorm, wdelta, deltapsi, &
            ispec_Dql, iH_Dql, pwtot, pw_nphi, subsmth, &
            ascii_out, ncdf_out, ascii_name
+
+      namelist /nonmaxinp/ &
+           cql3d_file
       
       namelist/equidata/ &
            igsmhd, intchb, idprof, maxmod, &
@@ -286,8 +300,10 @@
               form='formatted')
       INQUIRE(inp_unit, exist=lex)
       IF (lex) THEN
-         read(inp_unit, nml = qldciinp)
-       	 read(inp_unit, nml = toricainp)
+         read(inp_unit, nml = qldinp)
+         rewind(inp_unit)
+         read(inp_unit, nml = toricainp)
+         rewind(inp_unit)
          read(inp_unit, nml = equidata)
       ELSE
          write(*,*) &
@@ -300,11 +316,11 @@
 
       !defaults that should always be forced
       !toricainp
-      nvrb=3; iflr=1; ibpol=1; isol=1; mastch=2;
-      lenwrd=8; iout=0; idlout=1; io_ncdf=1
-      iwdisk=1; use_incore=.true.
+      iflr=1; ibpol=1; isol=1; iqld=1
+      iout=0; io_ncdf=1
+      iwdisk=1
       
-      !qldciinp
+      !qldinp
       ascii_out=.true.
 
       !equidinp
@@ -316,12 +332,11 @@
       ! force_defaults = 1 should save the day
       if (force_defaults > 0)then
          !force toricainp values
-         nvrb=3; nptvac=-1; mxmvac=15; iflr=1; ibpol=1; iqtor=1
-         icoll=0; imdedg=2; iezvac=1; ibweld=1; icosig=0; iregax=1
-         isol=1; mastch=2; lenwrd=8; iout=0; idlout=1; io_ncdf=1
+         nptvac=-1; mxmvac=15; iflr=1; ibpol=1; iqtor=1
+         icoll=0; iezvac=1; ibweld=1; icosig=0; iregax=1
+         isol=1; mastch=1; iout=0; io_ncdf=1
          iwdisk=1; IPLTHT=0; iclres=0; bscale=12
-         use_incore=.true.
-         !force qldciinp values
+         !force qldinp values
          subsmth=0; wdelta=-1.0_rspec; u_extr=10.0_rspec
          ascii_out = .TRUE.
          ncdf_out  = .FALSE.
@@ -341,7 +356,7 @@
       if (force_defaults > 1)then
          !force toricainp values
          nmod = 127; ntt=256; nelm=500; pcblock=4
-         !force qldciinp values
+         !force qldinp values
          d_u = 0.005
          !force equidt values
          dist_plafars=0.0; dist_plaant=1.0; dist_plawall(:)=2.5
@@ -365,34 +380,35 @@
          endif
       endif
       
-      !qldciinp
+      !qldinp
       num_runs = ps%num_nphi(1)
       pwtot =  ps%power_ic(1) !watts
       pw_nphi(1:num_runs) = ps%wt_nphi(1,1:num_runs)
       if (num_runs.gt.1)then
-         do i=1,num_runs
-            WRITE(files_toric(i),"(A,I2.2)") "fort.9_",i
-         enddo
-      else
-         files_toric(1) = "fort.9"
-         pw_nphi(1) = 1.0
+         !the coefficients of several nphi need one solution for each nphi, and then
+         !a run with toricmode='qld_CQL3D'. The iteration only makes one solution.
+         write(*,*) 'prepare_toric_input: the plasma state has ', num_runs, &
+              ' toroidal modes, only one is supported'
+         stop 1
       endif
+      files_toric(1) = "toric_sol.cdf"
+      pw_nphi(1) = 1.0
       
-      ! overwrite enorm in qldciinp
+      ! overwrite enorm in qldinp
       if (arg_enorm /= 0.0_rspec) then
 	 enorm = arg_enorm
       else
          enorm=1000.0_rspec
       end if
 
-      ! overwrite fp surfaces in qldciinp
+      ! overwrite fp surfaces in qldinp
       if (arg_nfpsurf.ne.0)then
          npsi_qld = arg_nfpsurf
          rho_min  = arg_fplo
          rho_max  = arg_fphi
       endif
 
-      ! overwrite deltapsi in qldciinp
+      ! overwrite deltapsi in qldinp
       deltapsi = ps%psipol(ps%nrho_eq)
       
       ! overwrite Zeff (not particularily important in TORIC so just set naively)
@@ -486,53 +502,52 @@
          enddo
       endif
       
-      ! if nonmaxwellian turn on minority nonmax dist
-      if ((trim(arg_specs).eq.'MIN').and. &
-           (trim(arg_inumin_mode) .eq. 'nonMaxwell'))then
-         inumin(minspec) = 1
-      endif
-      
-      ! turn on nonmax dielectric for evolving species
-      if (trim(arg_inumin_mode).eq.'nonMaxwell')then
-         if (trim(arg_specs).eq.'MIN')then
-            inumin(minspec)=1
-         elseif (trim(arg_specs).eq.'MIN+')then
-            ! find the minority's bulk pair (defined q_min/m_min = 2 q_pair/m_pair)
-            ! prevent accidentally tripping on impurity species by adding axi<6 req.
-            pairspec = 0
-            WRITE(*,*) 'npsec_tha', ps%nspec_tha
-            do i = 1,ps%nspec_tha
-               if ((2.0_rspec*azi(i)/atm(i)==azi(minspec)/atm(minspec)) &
-                  .and.(azi(i)<6)) then
-                  pairspec = i
-               endif
-            enddo
-            IF (pairspec == 0) WRITE(*,*) 'No minority/bulk pair found'
-            inumin(minspec) = 1
-            inumin(pairspec) = 1
-         elseif (trim(arg_specs).eq.'CUSTOM')then
-            
-            
+      ! species with quasilinear coefficients, and the files which CQL3D reads. In custom
+      ! mode ispec_dql, ih_dql and ascii_name have to be in /qldinp/ of machine.inp
+      pairspec = 0
+      if (trim(arg_specs).eq.'MIN')then
+         ispec_dql = -1; ih_dql = -1; ascii_name = ''
+         ispec_dql(1) = minspec
+         ih_dql(1) = 1
+         ascii_name(1) = 'du0u0_input'
+      elseif (trim(arg_specs).eq.'MIN+')then
+         ! find the minority's bulk pair (defined q_min/m_min = 2 q_pair/m_pair)
+         ! prevent accidentally tripping on impurity species by adding axi<6 req.
+         WRITE(*,*) 'npsec_tha', ps%nspec_tha
+         do i = 1,ps%nspec_tha
+            if ((2.0_rspec*azi(i)/atm(i)==azi(minspec)/atm(minspec)) &
+               .and.(azi(i)<6)) then
+               pairspec = i
+            endif
+         enddo
+         IF (pairspec == 0) then
+            WRITE(*,*) 'No minority/bulk pair found'
+            stop 1
+         endif
+         ispec_dql = -1; ih_dql = -1; ascii_name = ''
+         ispec_dql(1:2) = (/ minspec, pairspec /)
+         ih_dql(1:2) = (/ 1, 2 /)
+         ascii_name(1) = 'du0u0_input_1'
+         ascii_name(2) = 'du0u0_input_2'
+      elseif (trim(arg_specs).eq.'CUSTOM')then
+         if (ispec_dql(1).lt.0)then
+            WRITE(*,*) 'SPECS=CUSTOM needs ispec_dql, ih_dql and ascii_name in machine.inp'
+            stop 1
          endif
       endif
-      
-     
-      if (toricmode == 'qldci1') then
-         toricmode = 'qldci_CQL3D'
-         iH_dql = 1
-         ispec_dql = minspec
-         ascii_name = 'du0u0_input_1'
-      elseif (toricmode=='qldci2')then
-         toricmode = 'qldci_CQL3D'
-         iH_dql = 2
-         ispec_dql = pairspec
-         ascii_name = 'du0u0_input_2'
-      elseif (toricmode=='qldci')then
-         toricmode = 'qldci_CQL3D'
-         iH_dql = 1
-         ispec_dql = minspec
-         ascii_name = 'du0u0_input'
+
+      ! species whose distribution comes from CQL3D
+      if (trim(arg_inumin_mode).eq.'nonMaxwell')then
+         if (trim(arg_specs).eq.'MIN')then
+            inumin(minspec) = 1
+         elseif (trim(arg_specs).eq.'MIN+')then
+            inumin(minspec) = 1
+            inumin(pairspec) = 1
+         endif
+      elseif (trim(arg_specs).ne.'CUSTOM')then
+         inumin(:) = 0
       endif
+      cql3d_file = cur_cql_file
 
       !dump modified namelists
       !logic for simultaneous execution
@@ -545,9 +560,10 @@
       open(unit=out_unit, file='torica.inp', status='unknown', &
               form='formatted')
       write(out_unit, nml = toric_mode)
-      write(out_unit, nml = qldciinp) 
+      write(out_unit, nml = qldinp)
       write(out_unit, nml = toricainp)
       write(out_unit, nml = equidata)
+      if (any(inumin.gt.0)) write(out_unit, nml = nonmaxinp)
       write(out_unit, nml = ips)
       close(out_unit)
       
